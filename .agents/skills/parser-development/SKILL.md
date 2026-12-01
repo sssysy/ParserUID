@@ -42,6 +42,8 @@ ParserUID/parsers/<name>/
 ├── help.json         # 可选：平台命令帮助数据 {"data": [...]}
 ├── icon_path/        # 可选：命令图标目录（禁止提供 通用.png）
 │   └── <命令名>.png
+├── texture2d/        # 可选：解析器及卡片使用的静态图片素材
+│   └── <素材名>.svg
 └── <module>.py       # 平台私有请求与解析逻辑
 ```
 
@@ -56,11 +58,19 @@ data/ParserUID/addons/parsers/<name>/
 ├── help.json
 ├── icon_path/
 │   └── <命令名>.png
+├── texture2d/
+│   └── <素材名>.svg
 └── <module>.py
 ```
 
 目录名、`config.json.name`、`PARSER.platform.name` 必须完全一致。
 注册中心只导入解析器包的 `__init__.py`，不逐个扫描其他包内模块。
+
+插件中解析器使用的静态图片素材统一放在对应
+`parsers/<name>/texture2d/` 目录；第三方解析器放在其包内同级
+`texture2d/`。素材由解析器自己引用，不需要登记到插件公共目录。
+指标图标优先使用 SVG；SVG 会按当前皮肤模板的 `metric_colors` 着色，
+PNG/JPEG/WebP 保持原色。调用方传给 `Metric.icon_path` 的路径必须是绝对路径。
 
 新增平台时不得修改：
 

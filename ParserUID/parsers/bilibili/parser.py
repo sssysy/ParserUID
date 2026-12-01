@@ -32,6 +32,7 @@ from .utils import (
     bv2av,
     metric,
     clean_cover,
+    metric_icon,
     normalize_url,
     extract_rich_text,
     parse_dynamic_time,
@@ -54,6 +55,7 @@ from .models import (
 )
 from .comment import comment_limit, decode_comments as decode_card_comments
 from .summary import (
+    format_seconds,
     build_summary_result,
     extract_bare_video_id,
     is_short_bilibili_url,
@@ -483,7 +485,7 @@ class BilibiliParser(BaseParser):
             extra_info=extra_info,
             metrics=metrics,
             comments=comments,
-            video_duration=f"{pages_duration}s" if pages_duration > 0 else None,
+            video_duration=format_seconds(pages_duration) if pages_duration > 0 else None,
             video_quality=quality_label if not resolution else f"{quality_label} · {resolution}",
         )
         if not video_candidates:
@@ -1683,7 +1685,7 @@ class BilibiliParser(BaseParser):
             metric("评论", stat_data.get("reply")),
             metric("收藏", stat_data.get("favorite")),
             metric("分享", stat_data.get("share")),
-            metric("投币", stat_data.get("coin")),
+            metric("投币", stat_data.get("coin"), icon_path=metric_icon("coin.svg")),
         ]
         author = self.create_author(
             str(author_data.get("name") or "哔哩哔哩用户"),

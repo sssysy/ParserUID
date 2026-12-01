@@ -9,8 +9,15 @@ ParserUID/parsers/example/
 ├── __init__.py
 ├── config.json
 ├── parser.py
-└── models.py
+├── models.py
+└── texture2d/          # 可选：解析器及卡片使用的静态图片素材
+    └── <素材名>.png
 ```
+
+插件中解析器使用的静态图片素材统一放在所属解析器的
+`parsers/<name>/texture2d/` 目录；第三方解析器放在其包内同级
+`texture2d/`。`icon_path/` 只用于帮助系统的命令图标，不得与
+解析器运行或卡片展示素材混用。
 
 `__init__.py`：
 
@@ -296,6 +303,9 @@ else:
 ### 3. `icon_path/` 图标目录与冲突规则
 
 解析器可在自己的包目录下创建 `icon_path/` 目录，放置以命令名命名的 PNG 图标（例如 `酷狗登录.png`）。
+
+这里的 `icon_path/` 只供帮助命令列表使用。解析器在命令、解析流程或卡片中
+使用的其他静态图片必须放入同包 `texture2d/`，不得继续堆放到 `icon_path/`。
 
 - **严禁提供 `通用.png`（绝对红线）**：
   - `通用.png` 是整个插件在未匹配到专属图标时的全局兜底图标，严格且唯一由插件核心提供（`ParserUID/help/icon_path/通用.png`）。

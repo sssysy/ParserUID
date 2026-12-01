@@ -8,7 +8,8 @@ from dataclasses import dataclass
 class TemplateMetric:
     label: str
     value: str
-    icon_uri: str
+    icon_uri: str = ""
+    icon_color: str = ""
 
 
 @dataclass(frozen=True, slots=True)

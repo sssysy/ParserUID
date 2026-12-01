@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ...utils.utils import format_num
@@ -50,7 +51,7 @@ def normalize_url(value: str) -> str:
     return value
 
 
-def metric(label: str, value: object) -> Metric:
+def metric(label: str, value: object, *, icon_path: Path | None = None) -> Metric:
     if isinstance(value, bool):
         number = int(value)
     elif isinstance(value, int | float | str):
@@ -60,7 +61,12 @@ def metric(label: str, value: object) -> Metric:
             number = 0
     else:
         number = 0
-    return Metric(label=label, value=format_num(number))
+    return Metric(label=label, value=format_num(number), icon_path=icon_path)
+
+
+def metric_icon(filename: str) -> Path:
+    """返回解析器 texture2d 素材的绝对路径。"""
+    return (Path(__file__).with_name("texture2d") / filename).resolve()
 
 
 def parse_dynamic_time(value: object) -> int | None:

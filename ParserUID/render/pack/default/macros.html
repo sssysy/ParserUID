@@ -6,14 +6,20 @@
     {% endif %}
 {%- endmacro %}
 
-{% macro render_metric_icon(icon_uri) -%}
-    {% if icon_uri %}<img src="{{ icon_uri }}" alt="">{% endif %}
+{% macro render_metric_icon(icon_uri, icon_color="") -%}
+    {% if icon_uri %}
+        {% if icon_color %}
+            <span class="metric-icon" style="background-color:{{ icon_color }};-webkit-mask-image:url('{{ icon_uri }}');mask-image:url('{{ icon_uri }}');-webkit-mask-size:contain;mask-size:contain"></span>
+        {% else %}
+            <img src="{{ icon_uri }}" alt="">
+        {% endif %}
+    {% endif %}
 {%- endmacro %}
 
 {% macro render_metrics(metrics) -%}
     {% for item in metrics %}
         <div class="stat">
-            <div class="stat-label">{{ render_metric_icon(item.icon_uri) }}<span>{{ item.label }}</span></div>
+            <div class="stat-label">{{ render_metric_icon(item.icon_uri, item.icon_color) }}<span>{{ item.label }}</span></div>
             <div class="stat-value">{{ item.value }}</div>
         </div>
     {% endfor %}
@@ -22,7 +28,7 @@
 {% macro render_signals(metrics) -%}
     {% for item in metrics %}
         <div class="signal">
-            <div class="signal-head">{{ render_metric_icon(item.icon_uri) }}<span>{{ item.label }}</span></div>
+            <div class="signal-head">{{ render_metric_icon(item.icon_uri, item.icon_color) }}<span>{{ item.label }}</span></div>
             <div class="signal-value">{{ item.value }}</div>
         </div>
     {% endfor %}

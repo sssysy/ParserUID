@@ -246,6 +246,9 @@ GsCore 的 `Bot.send()` 不向插件返回适配器发送结果。只有显式�
 - `manifest.json` 至少包含 `name`、`display_name`、`version` 和 `templates`。
   `templates` 必须包含 `default`，可声明 `common`、`video` 和平台专属模板。
   所有模板名必须是皮肤目录内的相对 `.html` 路径，不能是绝对路径或外部路径。
+- 可选 `metric_colors` 按模板文件名定义指标 SVG 的主题色，例如
+  `{"common.html": "#94a3b8", "video.html": "#cbd5e1"}`。缺少当前模板时回退到
+  `default` 模板对应颜色；整个字段缺失时使用 `#94a3b8`。非 SVG 图标保持原色。
 - 皮肤 HTML 只能写在 Jinja `.html` 模板中，包括 `common.html`、`video.html`、
   `default.html` 和可选的 `<platform>.html`。禁止用 Python 拼接完整 HTML。
 - 可选 `context.py` 只负责下载后素材的 PIL 加工、图标或派生字段，必须导出

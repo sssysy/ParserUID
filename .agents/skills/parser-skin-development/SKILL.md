@@ -50,9 +50,22 @@ ParserUID/render/pack/<name>/
 └── context.py          # 可选
 ```
 
-`manifest.json` 至少声明 `name`、`display_name`、`version` 和 `templates`。
-`templates` 必须包含 `default`，可包含 `common`、`video` 和平台专属键。
-目录名和 `name` 必须一致；模板名只能是皮肤目录内的相对 `.html` 路径。
+`manifest.json` 必须包含 `name`、`display_name`、`version` 和 `templates`。
+`templates` 必须包含 `default`，可声明 `common`、`video` 和平台专属模板。
+目录名与 `name` 保持一致，模板名只能是皮肤目录内的相对 `.html` 路径。
+
+指标图标颜色由 `metric_colors` 按实际渲染的模板文件配置：
+
+```json
+"metric_colors": {
+  "common.html": "#94a3b8",
+  "video.html": "#cbd5e1"
+}
+```
+
+缺少当前模板的颜色时回退到 `templates.default` 对应文件；整个字段缺失时
+使用 `#94a3b8`，兼容旧皮肤包。SVG 指标图标使用该颜色作为 mask 底色，
+非 SVG 图标保持原色。
 
 推荐入口是 Jinja 模板本身：
 
@@ -84,11 +97,9 @@ HTML 的旧入口。
 ## 视觉约束
 
 - 字体优先写 `MiSans`，可保留中文回退字体。不要依赖 Takumi 未注册的字体。
-- 普通图文卡片按 620 CSS 逻辑像素设计，输出宽度为 1000；视频卡片使用
-  1000 逻辑宽度和 96 DPI。
-- `flex`、`grid`、圆角、`object-fit`、`box-shadow` 和简单 `filter: blur()`
-  可用。避免依赖 `zoom`、`mask-image`、`mix-blend-mode`、复杂 SVG 和
-  浏览器专属滤镜；需要渐隐、圆形或模糊背景时，优先用 helpers 预处理成
+- `flex`、`grid`、圆角、`object-fit`、`box-shadow` 和轻 `filter: blur()`
+  可用。指标 SVG 通过 `mask-image` 着色；该能力已在 `pytakumi` 中验证。
+  避免依赖 `zoom` 和 `mix-blend-mode`。
   RGBA 图片。
 - 同一图片同时用于背景和大图时，分别生成和缓存不同尺寸，不要反复从模糊
   背景反推原图。
@@ -116,12 +127,14 @@ from ... import helpers
 | `icon(name, color, size=64)` | 绘制内置图标 |
 | `data_uri(image)` | 转为 PNG data URI |
 | `empty_image_placeholder(size)` | 生成中性占位图 |
+| `data_uri_svg(source)` | 把 SVG 源码转为 data URI |
+| `metric_icon_source(path)` | 位图指标图标统一到固定透明画布 |
+| `data_uri(image)` | 转为 PNG data URI |
+| `empty_image_placeholder(size)` | 缺失图片占位图 |
 
-`icon()` 当前只接受 `eye`、`heart`、`comment`、`star`、`play`、`clock`、
-`share`。不要猜未定义图标名。
-
-## 验证
-
+默认皮肤的指标 SVG 位于 `render/pack/default/metrics/`。调用方传入的
+`Metric.icon_path` 必须是绝对路径；SVG 按 `metric_colors` 着色，
+PNG/JPEG/WebP 保持原色。
 新增或修改皮肤后，用 `docs/output/` 保存本地素材与验证截图，调用
 `render_preview(..., skin="<name>")` 检查 PNG 签名、输出宽度和图片比例。
 验证 context.py 派生字段与模板回退顺序时，不要把结果写入插件源码目录。

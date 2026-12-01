@@ -11,6 +11,7 @@ class Metric:
 
     label: str
     value: str
+    icon_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

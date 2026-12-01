@@ -10,16 +10,18 @@ import httpx
 from ...models import Author, Metric, Comment, TextBlock, PreviewCard
 from ...helpers import (
     IconName,
-    icon,
     circle,
     data_uri,
     fit_width,
     read_rgba,
     fit_contain,
+    data_uri_svg,
     fade_vertical,
     ambient_background,
+    metric_icon_source,
     empty_image_placeholder,
 )
+from ...registry import DEFAULT_METRIC_COLOR
 from ...template_data import (
     TemplateCard,
     TemplateText,
@@ -35,6 +37,7 @@ from ....utils.exceptions import DownloadException
 CARD_WIDTH = 620
 CARD_OUTPUT_WIDTH = 1000
 VIDEO_WIDTH = 1000
+METRIC_ICON_DIR = Path(__file__).with_name("metrics")
 
 
 async def _download_with_headers(
@@ -54,13 +57,16 @@ def _metric_icon_name(label: str) -> IconName:
     lookup: dict[str, IconName] = {
         "阅读": "eye",
         "观看": "eye",
+        "浏览": "eye",
         "播放": "play",
         "点赞": "heart",
+        "获赞": "heart",
         "喜欢": "heart",
         "评论": "comment",
         "收藏": "star",
         "追番": "star",
         "分享": "share",
+        "投币": "coin",
         "粉丝": "heart",
         "关注": "heart",
     }
@@ -68,21 +74,37 @@ def _metric_icon_name(label: str) -> IconName:
 
 
 def _icon_dark(name: IconName) -> str:
-    return data_uri(icon(name, (148, 163, 184, 255), 64))
+    return _svg_uri(name)
 
 
-def _icon_light(name: IconName) -> str:
-    return data_uri(icon(name, (203, 213, 225, 210), 64))
+def _svg_uri(name: IconName) -> str:
+    path = METRIC_ICON_DIR / f"{name}.svg"
+    return data_uri_svg(path.read_text(encoding="utf-8"))
 
 
-def _metric_template(metric: Metric, *, dark: bool) -> TemplateMetric:
-    name = _metric_icon_name(metric.label)
-    uri = _icon_light(name) if dark else _icon_dark(name)
+def _metric_icon(metric: Metric, *, dark: bool, metric_color: str) -> TemplateMetric:
+    del dark
+    path = metric.icon_path
+    if path is None:
+        path = METRIC_ICON_DIR / f"{_metric_icon_name(metric.label)}.svg"
+    if not path.is_absolute():
+        raise ValueError("指标图标必须使用绝对路径")
+    if path.suffix.lower() == ".svg":
+        return TemplateMetric(
+            label=metric.label,
+            value=metric.value,
+            icon_uri=data_uri_svg(path.read_text(encoding="utf-8")),
+            icon_color=metric_color,
+        )
     return TemplateMetric(
         label=metric.label,
         value=metric.value,
-        icon_uri=uri,
+        icon_uri=data_uri(metric_icon_source(path)),
     )
+
+
+def _metric_template(metric: Metric, *, dark: bool, metric_color: str = DEFAULT_METRIC_COLOR) -> TemplateMetric:
+    return _metric_icon(metric, dark=dark, metric_color=metric_color)
 
 
 async def _local_avatar(author: Author | None, *, proxy: str | None) -> tuple[str, Path | None]:
@@ -297,6 +319,7 @@ async def prepare_template_card(
     *,
     dark: bool,
     proxy: str | None = None,
+    metric_color: str = DEFAULT_METRIC_COLOR,
 ) -> TemplateCard:
     """将平台预览卡片转换为默认皮肤的 Jinja 上下文。"""
     author_name, avatar_uri = await _avatar_data(
@@ -308,11 +331,17 @@ async def prepare_template_card(
         author_name = card.platform_display_name
     author_description = card.author.description if card.author is not None else None
     author_uid = card.author.uid if card.author is not None else None
-    metrics = tuple(_metric_template(metric, dark=dark) for metric in card.metrics)
+    metrics = tuple(_metric_template(metric, dark=dark, metric_color=metric_color) for metric in card.metrics)
     author_metrics = (
-        tuple(_metric_template(metric, dark=dark) for metric in card.author.metrics) if card.author is not None else ()
+        tuple(_metric_template(metric, dark=dark, metric_color=metric_color) for metric in card.author.metrics)
+        if card.author is not None
+        else ()
     )
-    repost = await prepare_template_card(card.repost, dark=dark, proxy=proxy) if card.repost is not None else None
+    repost = (
+        await prepare_template_card(card.repost, dark=dark, proxy=proxy, metric_color=metric_color)
+        if card.repost is not None
+        else None
+    )
     blocks = await _blocks(card, proxy=proxy)
     hero_uri = await _hero_data(card, dark=dark, proxy=proxy)
     has_content_images = any(isinstance(block, TemplateImageGroup) for block in blocks)
@@ -344,8 +373,8 @@ async def prepare_template_card(
         profile_note=profile_note,
         is_video=card.is_video,
         empty_image_placeholder=empty_image_placeholder((1240, 700)),
-        play_icon_uri=data_uri(icon("play", (255, 255, 255, 235), 64)),
-        clock_icon_uri=data_uri(icon("clock", (255, 255, 255, 220), 64)),
+        play_icon_uri=_svg_uri("play"),
+        clock_icon_uri=_svg_uri("clock"),
         video_duration=card.video_duration,
         video_quality=card.video_quality,
     )

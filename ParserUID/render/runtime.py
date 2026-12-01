@@ -35,6 +35,7 @@ from .helpers import (
 from .registry import (
     SkinPackage,
     SkinManifest,
+    metric_color_for,
     resolve_skin_pack,
     load_skin_manifest as load_skin_manifest,
 )
@@ -59,7 +60,7 @@ PREVIEW_LIGHT_DOT: Final = (148, 163, 184)
 PREVIEW_DARK_DOT: Final = (226, 232, 240)
 LARGE_RENDER_COMPRESSION_BYTES: Final = 2 * 1024 * 1024
 LARGE_RENDER_JPEG_QUALITY: Final = 90
-_RENDER_VERSION: Final = "20"
+_RENDER_VERSION: Final = "21"
 
 
 def _template_candidates(card: PreviewCard, manifest: SkinManifest) -> tuple[str, ...]:
@@ -79,6 +80,15 @@ def _template_candidates(card: PreviewCard, manifest: SkinManifest) -> tuple[str
     return tuple(candidates)
 
 
+def _metric_color(manifest: SkinManifest, template_name: str) -> str:
+    return metric_color_for(manifest, template_name)
+
+
+def _select_template(card: PreviewCard, manifest: SkinManifest) -> tuple[str, str]:
+    candidates = _template_candidates(card, manifest)
+    return candidates[0], _metric_color(manifest, candidates[0])
+
+
 def _skin_environment(pack_dir: Path) -> Environment:
     return Environment(
         loader=FileSystemLoader(pack_dir),
@@ -93,12 +103,14 @@ async def _prepare_context(
     package: SkinPackage,
     *,
     proxy: str | None,
+    template_name: str,
+    metric_color: str,
 ) -> Mapping[str, object]:
     """Load optional context.py data preparation; HTML stays in Jinja templates."""
     pack_dir = package.pack_dir
     context_file = pack_dir / "context.py"
     if not context_file.is_file():
-        return {"card": card}
+        return {"card": card, "metric_color": metric_color}
     if package.source == "thirdparty":
         _ensure_external_skin_package(package)
     module_name = f"{__package__}.pack.{package.name}.context"
@@ -118,17 +130,28 @@ async def _prepare_context(
     if not callable(function):
         raise ValueError(f"prepare_context 不可调用：{pack_dir.name}")
     accepts_proxy = "proxy" in inspect.signature(function).parameters
+    accepts_metric_color = "metric_color" in inspect.signature(function).parameters
     prepare: Callable[..., Awaitable[Mapping[str, object]] | Mapping[str, object]] = function
     if inspect.iscoroutinefunction(prepare):
-        result = await prepare(card, proxy=proxy) if accepts_proxy else await prepare(card)
+        if accepts_proxy:
+            result = await prepare(card, proxy=proxy, metric_color=metric_color)
+        elif accepts_metric_color:
+            result = await prepare(card, metric_color=metric_color)
+        else:
+            result = await prepare(card)
     else:
-        blocking = asyncio.to_thread(prepare, card, proxy=proxy) if accepts_proxy else asyncio.to_thread(prepare, card)
+        if accepts_proxy:
+            blocking = asyncio.to_thread(prepare, card, proxy=proxy, metric_color=metric_color)
+        elif accepts_metric_color:
+            blocking = asyncio.to_thread(prepare, card, metric_color=metric_color)
+        else:
+            blocking = asyncio.to_thread(prepare, card)
         result = await blocking
         if inspect.isawaitable(result):
             result = await result
     if not isinstance(result, Mapping):
         raise ValueError(f"prepare_context 必须返回映射：{pack_dir.name}")
-    return result
+    return {**result, "metric_color": metric_color, "template_name": template_name}
 
 
 def _ensure_external_skin_package(package: SkinPackage) -> None:
@@ -275,10 +298,9 @@ def _render_skin_html(
     environment: Environment,
     context: Mapping[str, object],
 ) -> str:
-    for template_name in _template_candidates(card, manifest):
-        template: Template = environment.get_template(template_name)
-        return template.render(**context)
-    raise ValueError(f"皮肤没有可用的 HTML 模板：{pack_dir.name}")
+    template_name, _ = _select_template(card, manifest)
+    template: Template = environment.get_template(template_name)
+    return template.render(**context)
 
 
 def _render_prepared_html(html: str, *, video: bool) -> bytes:
@@ -428,7 +450,8 @@ async def render_preview(
 async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) -> Path:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     dark = card.is_video
-    digest = _digest_card(card, skin)
+    package = await asyncio.to_thread(resolve_skin_pack, skin, builtin_dir=PACK_DIR)
+    digest = _digest_card(card, skin, package.manifest)
     cache_stem = f"{sheet_name(dark)}_{digest}"
     for suffix in (".jpg", ".png"):
         cached = CACHE_DIR / f"{cache_stem}{suffix}"
@@ -436,11 +459,17 @@ async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) ->
             return cached
 
     ready_card = await ensure_card_assets(card, proxy=proxy)
-    package = await asyncio.to_thread(resolve_skin_pack, skin, builtin_dir=PACK_DIR)
     pack_dir = package.pack_dir
     manifest = package.manifest
     environment = _skin_environment(pack_dir)
-    context = await _prepare_context(ready_card, package, proxy=proxy)
+    template_name, metric_color = _select_template(ready_card, manifest)
+    context = await _prepare_context(
+        ready_card,
+        package,
+        proxy=proxy,
+        template_name=template_name,
+        metric_color=metric_color,
+    )
     html = await asyncio.to_thread(
         _render_skin_html,
         ready_card,
@@ -484,7 +513,7 @@ def sheet_name(video: bool) -> str:
     return "video" if video else "common"
 
 
-def _digest_card(card: PreviewCard, skin: str) -> str:
+def _digest_card(card: PreviewCard, skin: str, manifest: SkinManifest) -> str:
     import hashlib
 
     parts = [
@@ -500,6 +529,7 @@ def _digest_card(card: PreviewCard, skin: str) -> str:
         str(card.extra_info or ""),
         str(card.video_duration or ""),
         str(card.video_quality or ""),
+        _metric_color(manifest, _select_template(card, manifest)[0]),
     ]
     if card.author is not None:
         parts.extend(
@@ -511,7 +541,7 @@ def _digest_card(card: PreviewCard, skin: str) -> str:
             )
         )
         parts.extend(f"am:{item.label}:{item.value}" for item in card.author.metrics)
-    parts.extend(f"m:{item.label}:{item.value}" for item in card.metrics)
+    parts.extend(f"m:{item.label}:{item.value}:{_path_digest(item.icon_path)}" for item in card.metrics)
     for comment in card.comments:
         parts.extend(
             (
@@ -540,7 +570,7 @@ def _digest_card(card: PreviewCard, skin: str) -> str:
             parts.extend(("i:", _source_digest(block.path, block.url), block.caption or ""))
     if card.repost is not None:
         parts.append("repost:")
-        parts.append(_digest_card(card.repost, skin))
+        parts.append(_digest_card(card.repost, skin, manifest))
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()[:16]
 
 

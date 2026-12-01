@@ -5,6 +5,7 @@ from dataclasses import field, dataclass
 import msgspec
 from msgspec import Struct, field as msfield
 
+from .utils import metric_icon
 from ...utils.utils import format_num
 from ...render.models import Metric
 
@@ -47,7 +48,7 @@ class BiliStat(Struct):
             Metric(label="评论", value=_count(self.reply)),
             Metric(label="收藏", value=_count(self.favorite)),
             Metric(label="分享", value=_count(self.share)),
-            Metric(label="投币", value=_count(self.coin)),
+            Metric(label="投币", value=_count(self.coin), icon_path=metric_icon("coin.svg")),
             Metric(label="弹幕", value=_count(self.danmaku)),
         ]
 
@@ -161,7 +162,7 @@ class BiliBangumiStat(Struct):
             Metric(label="点赞", value=_count(self.likes)),
             Metric(label="追番", value=_count(self.favorite)),
             Metric(label="评论", value=_count(self.reply)),
-            Metric(label="投币", value=_count(self.coins)),
+            Metric(label="投币", value=_count(self.coins), icon_path=metric_icon("coin.svg")),
             Metric(label="分享", value=_count(self.share)),
             Metric(label="弹幕", value=_count(self.danmakus)),
         ]

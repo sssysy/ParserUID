@@ -22,7 +22,9 @@
         .signals{display:flex;gap:28px}
         .signal{min-width:70px;text-align:right}
         .signal-head{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:11px;color:rgba(247,247,245,.58);font-weight:600}
-        .signal-head img{width:14px;height:14px;display:block;opacity:.82}
+        .signal-head img,.signal-head .metric-icon{width:14px;height:14px;display:block}
+        .signal-head img{opacity:.82}
+        .metric-icon{-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center}
         .signal-value{margin-top:6px;font-size:18px;line-height:1;font-weight:700;color:#f7f7f5}
         .hero{position:relative;width:1000px;margin:24px -42px 0;overflow:hidden;background:transparent}
         .hero-img{display:block;width:1000px;height:auto;object-fit:contain}

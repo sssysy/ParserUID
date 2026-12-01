@@ -21,7 +21,11 @@ IconName = Literal[
     "play",
     "clock",
     "share",
+    "coin",
 ]
+# 指标图标固定使用同一画布，避免不同素材视觉尺寸不一致。
+METRIC_ICON_CANVAS = 64
+METRIC_ICON_ARTWORK = 52
 
 
 def encode_png(image: Image.Image) -> bytes:
@@ -41,6 +45,32 @@ def data_uri(image: Image.Image) -> str:
         )
     encoded = encode_png(image)
     return f"data:image/png;base64,{base64.b64encode(encoded).decode('ascii')}"
+
+
+def data_uri_svg(source: str) -> str:
+    """把 SVG 源码写成 data URI，供 HTML 直接引用。"""
+    encoded = base64.b64encode(source.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
+
+
+def metric_icon_source(path: Path) -> Image.Image:
+    """把指标图标统一到固定画布，保留原色和透明边距。"""
+    image = read_rgba(path)
+    contained = ImageOps.contain(
+        image,
+        (METRIC_ICON_ARTWORK, METRIC_ICON_ARTWORK),
+        method=Image.Resampling.LANCZOS,
+    )
+    canvas = Image.new("RGBA", (METRIC_ICON_CANVAS, METRIC_ICON_CANVAS), (0, 0, 0, 0))
+    left = (METRIC_ICON_CANVAS - contained.width) // 2
+    top = (METRIC_ICON_CANVAS - contained.height) // 2
+    canvas.alpha_composite(contained, (left, top))
+    return canvas
+
+
+def metric_svg_mask(source: str) -> str:
+    """把 SVG 源码写入模板可用的 mask data URI。"""
+    return data_uri_svg(source)
 
 
 def read_rgba(path: Path) -> Image.Image:

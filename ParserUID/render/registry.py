@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import json
 from typing import Final, Literal, TypeAlias
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import field, dataclass
 from collections.abc import Mapping
 
 from gsuid_core.logger import logger
@@ -13,7 +14,23 @@ from gsuid_core.logger import logger
 from ..config import THIRDPARTY_SKINS_DIR
 
 BUILTIN_SKIN_DIR: Final = Path(__file__).resolve().parent / "pack"
+DEFAULT_METRIC_COLOR: Final = "#94a3b8"
 _SKIN_NAME_ALLOWED: Final = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+_COLOR_RE: Final = re.compile(r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$|^rgba?\([^()]+\)$")
+
+
+def is_safe_metric_color(value: str) -> bool:
+    """只接受有限的 CSS 颜色形式，避免模板注入。"""
+    return bool(_COLOR_RE.fullmatch(value.strip()))
+
+
+def metric_color_for(manifest: SkinManifest, template_name: str) -> str:
+    """按实际渲染模板取指标颜色，缺少时回退到 default。"""
+    color = manifest.metric_colors.get(template_name)
+    if color is None:
+        color = manifest.metric_colors.get(manifest.templates["default"])
+    return color if color is not None and is_safe_metric_color(color) else DEFAULT_METRIC_COLOR
+
 
 SkinSource: TypeAlias = Literal["builtin", "thirdparty"]
 
@@ -26,6 +43,7 @@ class SkinManifest:
     display_name: str
     templates: Mapping[str, str]
     version: str = ""
+    metric_colors: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +102,20 @@ def _manifest_templates(raw: Mapping[str, object]) -> Mapping[str, str]:
     return templates
 
 
+def _manifest_metric_colors(raw: Mapping[str, object]) -> Mapping[str, str]:
+    value = raw.get("metric_colors", {})
+    if not isinstance(value, dict):
+        raise ValueError("皮肤 manifest 的 metric_colors 必须是对象")
+    colors: dict[str, str] = {}
+    for template_name, color in value.items():
+        if not isinstance(template_name, str) or not isinstance(color, str):
+            raise ValueError("皮肤 metric_colors 的键和值必须是字符串")
+        if not template_name.endswith(".html") or not is_safe_metric_color(color):
+            raise ValueError(f"皮肤 metric_colors 配置无效：{template_name}")
+        colors[template_name] = color.strip()
+    return colors
+
+
 def load_skin_manifest(pack_dir: Path) -> SkinManifest:
     """读取并校验单个皮肤 manifest。"""
     manifest_file = pack_dir / "manifest.json"
@@ -98,6 +130,7 @@ def load_skin_manifest(pack_dir: Path) -> SkinManifest:
         display_name=_manifest_string(raw, "display_name"),
         version=_manifest_string(raw, "version"),
         templates=templates,
+        metric_colors=_manifest_metric_colors(raw),
     )
 
 

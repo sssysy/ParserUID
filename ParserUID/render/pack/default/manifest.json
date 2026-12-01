@@ -6,5 +6,9 @@
     "default": "common.html",
     "common": "common.html",
     "video": "video.html"
+  },
+  "metric_colors": {
+    "common.html": "#94a3b8",
+    "video.html": "#cbd5e1"
   }
 }
