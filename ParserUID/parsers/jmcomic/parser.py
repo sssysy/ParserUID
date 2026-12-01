@@ -18,6 +18,7 @@ from .comment import comment_limit, decode_comments
 from ...sender import ContentItem
 from ...utils.models import Platform
 from ...render.models import Comment
+from ...utils.helpers import images_to_pdf
 from ...utils.exceptions import ParseException, DownloadException
 
 try:
@@ -88,21 +89,7 @@ class JMComicParser(BaseParser):
     def _imgs_to_pdf(img_paths: Sequence[Path], save_path: Path) -> Path:
         if not img_paths:
             raise ParseException("图片列表为空，可能需要检查 jm 号是否正确")
-        images: list[Image.Image] = []
-        try:
-            for img_path in img_paths:
-                with Image.open(img_path) as img:
-                    images.append(img.convert("RGB"))
-            images[0].save(
-                save_path,
-                "PDF",
-                save_all=True,
-                append_images=images[1:],
-            )
-        finally:
-            for img in images:
-                img.close()
-        return save_path
+        return images_to_pdf(img_paths, save_path)
 
     async def _download_all_photo(
         self,
