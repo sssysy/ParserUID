@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import json
 from typing import Literal, TypeAlias
 from pathlib import Path
@@ -14,8 +13,6 @@ from ..utils.exceptions import ParserConfigException
 
 ParserFieldType: TypeAlias = Literal["bool", "int", "float", "string", "text", "select", "list"]
 ParserFieldValue: TypeAlias = bool | int | float | str | list[str]
-
-_GROUP_ID_RE = re.compile(r"^\d+$")
 
 
 def _match_field_type(raw_type: str) -> ParserFieldType | None:
@@ -239,7 +236,7 @@ def get_user_config_path(name: str) -> Path:
 
 
 def normalize_group_ids(raw: object) -> list[str]:
-    """校验并去重群号列表，忽略非字符串和非数字项。"""
+    """校验并去重群聊 ID 列表，允许任意非空字符串以兼容 openid 等平台。"""
     if not isinstance(raw, list):
         return []
     result: list[str] = []
@@ -247,7 +244,7 @@ def normalize_group_ids(raw: object) -> list[str]:
         if not isinstance(item, str):
             continue
         group_id = item.strip()
-        if _GROUP_ID_RE.fullmatch(group_id) and group_id not in result:
+        if group_id and group_id not in result:
             result.append(group_id)
     return result
 

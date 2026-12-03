@@ -11,7 +11,12 @@
   <body>
     <main class="page">
       <div class="page-bar">
-        <div class="primary-tabs" role="tablist" aria-label="设置分类">
+        <div
+          class="primary-tabs"
+          id="primary-tabs"
+          role="tablist"
+          aria-label="设置分类"
+        >
           <button
             class="primary-tab is-active"
             id="tab-parsers"
@@ -45,24 +50,26 @@
           >
             <span>黑白名单</span>
           </button>
+          <span
+            class="primary-tabs__indicator"
+            id="tabs-indicator"
+            aria-hidden="true"
+          ></span>
         </div>
 
         <div class="bar-actions">
-          <span class="save-status" id="save-status" hidden></span>
-          <button
-            class="text-button"
-            id="discard-all"
-            type="button"
-            hidden
-          >
-            撤销更改
-          </button>
-          <button
-            class="filled-button"
-            id="save-all"
-            type="button"
-            disabled
-          >
+          <span class="reveal-inline" id="save-status-wrap" aria-hidden="true">
+            <span class="save-status" id="save-status">
+              <span class="save-status__dot" aria-hidden="true"></span>
+              <span id="save-status-text"></span>
+            </span>
+          </span>
+          <span class="reveal-inline" id="discard-wrap" aria-hidden="true">
+            <button class="text-button" id="discard-all" type="button" tabindex="-1">
+              撤销更改
+            </button>
+          </span>
+          <button class="filled-button" id="save-all" type="button" disabled>
             保存
           </button>
         </div>
@@ -83,11 +90,12 @@
                   <p id="parser-count">正在加载</p>
                 </div>
                 <div class="pane-header__actions">
-                  <button class="chip-action-button" id="parser-select-all" type="button">
+                  <button
+                    class="chip-action-button"
+                    id="parser-select-all"
+                    type="button"
+                  >
                     全选
-                  </button>
-                  <button class="chip-action-button" id="parser-clear-select" type="button" hidden>
-                    清空
                   </button>
                 </div>
               </div>
@@ -108,8 +116,6 @@
               />
             </label>
 
-            <p class="batch-selection-hint" id="parser-selection-hint" hidden></p>
-
             <div
               class="parser-list"
               id="parser-list"
@@ -123,10 +129,27 @@
               </div>
             </div>
 
-            <div class="mobile-batch-bar" id="parser-mobile-batch-bar" hidden>
-              <span class="mobile-batch-bar__info" id="parser-mobile-batch-info"></span>
-              <button class="filled-button" id="parser-open-batch" type="button">
-                进入批量设置
+            <div
+              class="batch-float-bar"
+              id="parser-float-bar"
+              aria-live="polite"
+              aria-hidden="true"
+            >
+              <span class="batch-float-bar__dot" aria-hidden="true"></span>
+              <span class="batch-float-bar__text" id="parser-float-text"></span>
+              <button
+                class="batch-float-bar__btn"
+                id="parser-float-clear"
+                type="button"
+              >
+                清空
+              </button>
+              <button
+                class="batch-float-bar__btn batch-float-bar__btn--primary"
+                id="parser-open-batch"
+                type="button"
+              >
+                设置
               </button>
             </div>
           </aside>
@@ -199,13 +222,15 @@
               <div class="pane-header__row">
                 <div class="pane-header__title">
                   <h1>黑白名单</h1>
+                  <p>按平台独立管理群聊与私聊名单</p>
                 </div>
                 <div class="pane-header__actions">
-                  <button class="chip-action-button" id="access-select-all" type="button">
+                  <button
+                    class="chip-action-button"
+                    id="access-select-all"
+                    type="button"
+                  >
                     全选
-                  </button>
-                  <button class="chip-action-button" id="access-clear-select" type="button" hidden>
-                    清空
                   </button>
                 </div>
               </div>
@@ -226,19 +251,40 @@
               />
             </label>
 
-            <p class="batch-selection-hint" id="access-selection-hint" hidden></p>
-
             <div
               class="parser-list"
               id="access-parser-list"
               role="listbox"
               aria-label="选择解析器"
-            ></div>
+            >
+              <div class="list-skeleton" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+            </div>
 
-            <div class="mobile-batch-bar" id="access-mobile-batch-bar" hidden>
-              <span class="mobile-batch-bar__info" id="access-mobile-batch-info"></span>
-              <button class="filled-button" id="access-open-batch" type="button">
-                进入批量设置
+            <div
+              class="batch-float-bar"
+              id="access-float-bar"
+              aria-live="polite"
+              aria-hidden="true"
+            >
+              <span class="batch-float-bar__dot" aria-hidden="true"></span>
+              <span class="batch-float-bar__text" id="access-float-text"></span>
+              <button
+                class="batch-float-bar__btn"
+                id="access-float-clear"
+                type="button"
+              >
+                清空
+              </button>
+              <button
+                class="batch-float-bar__btn batch-float-bar__btn--primary"
+                id="access-open-batch"
+                type="button"
+              >
+                设置
               </button>
             </div>
           </aside>
@@ -252,11 +298,7 @@
       </section>
     </main>
 
-    <div
-      class="dialog-scrim"
-      id="confirm-dialog"
-      hidden
-    >
+    <div class="dialog-scrim" id="confirm-dialog" aria-hidden="true">
       <section
         class="confirm-dialog"
         role="alertdialog"
@@ -270,11 +312,7 @@
           <p id="confirm-dialog-message"></p>
         </div>
         <div class="confirm-dialog__actions">
-          <button
-            class="text-button"
-            id="confirm-dialog-cancel"
-            type="button"
-          >
+          <button class="text-button" id="confirm-dialog-cancel" type="button">
             取消
           </button>
           <button
