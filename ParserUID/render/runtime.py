@@ -26,7 +26,7 @@ from .models import (
     PreviewCard,
     CommentReply,
 )
-from ..config import large_render_compression_enabled
+from ..config import render_font_families, large_render_compression_enabled
 from .helpers import (
     MAX_RENDER_EDGE,
     encode_png,
@@ -60,7 +60,43 @@ PREVIEW_LIGHT_DOT: Final = (148, 163, 184)
 PREVIEW_DARK_DOT: Final = (226, 232, 240)
 LARGE_RENDER_COMPRESSION_BYTES: Final = 2 * 1024 * 1024
 LARGE_RENDER_JPEG_QUALITY: Final = 90
-_RENDER_VERSION: Final = "21"
+_RENDER_VERSION: Final = "22"
+
+_configured_families: tuple[str, ...] = ()
+
+
+def configure_render_fonts(
+    fonts: list[tuple[str, bytes]],
+    families: tuple[str, ...],
+) -> None:
+    """启动时注册自定义字体，并记录 CSS 优先使用的字体栈。"""
+    global _configured_families
+    _configured_families = families
+    if not fonts:
+        return
+    from gsuid_core.utils.html_render import _ensure_renderer
+
+    _ensure_renderer(extra_fonts=[(data, name) for name, data in fonts], force=True)
+
+
+def _render_font_stack() -> list[str]:
+    stack = list(_configured_families)
+    for name in ("MiSans", "Twemoji Mozilla"):
+        if name not in stack:
+            stack.append(name)
+    return stack
+
+
+def _with_render_font_css(html: str) -> str:
+    """覆盖模板中的 body 字体声明；同名规则后写者胜出。"""
+    if not _configured_families:
+        return html
+    names = ", ".join(f'"{name}"' for name in _configured_families)
+    rule = f'body{{font-family:{names},"MiSans"}}'
+    closing = html.lower().rfind("</style>")
+    if closing < 0:
+        return f"<style>{rule}</style>{html}"
+    return f"{html[:closing]} {rule}{html[closing:]}"
 
 
 def _template_candidates(card: PreviewCard, manifest: SkinManifest) -> tuple[str, ...]:
@@ -306,7 +342,7 @@ def _render_skin_html(
 def _render_prepared_html(html: str, *, video: bool) -> bytes:
     import pytakumi
 
-    from gsuid_core.utils.html_render import _dpr_from_dpi, _font_families, _ensure_renderer
+    from gsuid_core.utils.html_render import _dpr_from_dpi, _ensure_renderer
 
     renderer = _ensure_renderer()
     width = VIDEO_WIDTH if video else CARD_OUTPUT_WIDTH
@@ -315,21 +351,22 @@ def _render_prepared_html(html: str, *, video: bool) -> bytes:
     ratio = _dpr_from_dpi(dpi) or 1.0
     max_css_height = MAX_RENDER_EDGE / ratio
     max_height_css = f".pytakumi-root{{max-width:{layout_width}px;max-height:{max_css_height:g}px;overflow:hidden}}"
+    prepared_html = _with_render_font_css(html)
     image_bytes = pytakumi.html_to_pic(
-        html,
+        prepared_html,
         width=width,
         height=None,
         format="png",
         css=max_height_css,
         renderer=renderer,
         device_pixel_ratio=_dpr_from_dpi(dpi),
-        font_families=_font_families(None),
+        font_families=_render_font_stack(),
         lang="zh",
     )
     if _png_height(image_bytes) < MAX_RENDER_EDGE:
         return image_bytes
     if not _html_exceeds_limit(
-        html,
+        prepared_html,
         renderer=renderer,
         width=width,
         layout_width=layout_width,
@@ -518,6 +555,7 @@ def _digest_card(card: PreviewCard, skin: str, manifest: SkinManifest) -> str:
 
     parts = [
         _RENDER_VERSION,
+        ",".join(render_font_families()),
         skin,
         card.platform_name,
         _path_digest(card.platform_logo_path),

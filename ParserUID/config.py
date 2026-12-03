@@ -11,6 +11,7 @@ from gsuid_core.utils.plugins_config.models import (
     GsIntConfig,
     GsStrConfig,
     GsBoolConfig,
+    GsListStrConfig,
 )
 from gsuid_core.utils.plugins_config.gs_config import StringConfig
 
@@ -111,6 +112,11 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         title="缓存保留天数",
         desc="每小时定时清理超过该天数的下载和渲染缓存文件；0 表示不清理。",
         data=1,
+    ),
+    "render_font_families": GsListStrConfig(
+        title="图片渲染字体列表",
+        desc="按序从上往下依次注册，请确保输入字体已在系统中安装！重启后生效",
+        data=[],
     ),
 }
 
@@ -286,6 +292,19 @@ def cache_retention_seconds() -> int:
     """返回缓存保留时长，单位秒；0 表示不自动清理。"""
     days = max(0, int(parser_config.get_config("cache_retention_days").data))
     return days * 24 * 60 * 60
+
+
+def render_font_families() -> tuple[str, ...]:
+    """返回按顺序去重后的图片渲染字体家族名。"""
+    item = parser_config.get_config("render_font_families")
+    if not isinstance(item, GsListStrConfig):
+        return ()
+    names: list[str] = []
+    for raw in item.data:
+        name = raw.strip()
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
 
 
 def proxy_url() -> str | None:

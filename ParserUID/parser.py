@@ -710,8 +710,25 @@ async def on_parser_message(bot: Bot, ev: Event) -> None:
 @on_core_start
 async def _initialize_parser_runtime() -> None:
     await asyncio.to_thread(_ensure_addons_dirs)
+    await apply_render_fonts()
     await get_runtime()
     ensure_ai_hook_registered()
+
+
+async def apply_render_fonts() -> None:
+    """启动时按配置注册系统字体；缺失字体只记录日志。"""
+    from .config import render_font_families
+    from .render.fonts import prepare_render_fonts
+    from .render.runtime import configure_render_fonts
+
+    configured = render_font_families()
+    loaded = await prepare_render_fonts(configured)
+    registered = tuple(name for name, _data in loaded["fonts"])
+    configure_render_fonts(loaded["fonts"], registered)
+    if registered:
+        logger.info(f"[Parser·渲染] 已注册自定义字体 {len(registered)} 个 | fonts={', '.join(registered)}")
+    if loaded["missing"]:
+        logger.warning(f"[Parser·渲染] 字体未安装，已跳过 | missing={', '.join(loaded['missing'])}")
 
 
 def _ensure_addons_dirs() -> None:
