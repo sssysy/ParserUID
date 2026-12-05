@@ -25,10 +25,16 @@ from .models import (
     ImageBlock,
     PreviewCard,
     CommentReply,
+    CustomTemplateAsset,
+    CustomTemplatePayload,
 )
-from ..config import large_render_compression_enabled
+from ..config import THIRDPARTY_PARSERS_DIR, large_render_compression_enabled
 from .helpers import (
     MAX_RENDER_EDGE,
+    circle,
+    data_uri,
+    fit_width,
+    read_rgba,
     encode_png,
 )
 from .registry import (
@@ -47,6 +53,7 @@ VIDEO_WIDTH: Final = 1000
 COMMON_DPI: Final = 96.0 * (CARD_OUTPUT_WIDTH / CARD_WIDTH)
 VIDEO_DPI: Final = 96.0
 PACK_DIR: Final = Path(__file__).resolve().parent / "pack"
+BUILTIN_PARSERS_DIR: Final = Path(__file__).resolve().parent.parent / "parsers"
 CACHE_DIR: Final = get_res_path("ParserUID") / "render_cache"
 RENDER_CACHE_MAX_AGE_SECONDS: Final = 7 * 24 * 60 * 60
 PREVIEW_FADE_HEIGHT: Final = 320
@@ -296,6 +303,37 @@ async def ensure_card_assets(card: PreviewCard, *, proxy: str | None = None) -> 
 
     repost = await ensure_card_assets(card.repost, proxy=proxy) if card.repost is not None else None
 
+    custom_template = card.custom_template
+    if custom_template is not None:
+        custom_assets: list[CustomTemplateAsset] = []
+        for asset in custom_template.assets:
+            asset_path = await _download_asset_safely(
+                asset.url,
+                asset.path,
+                proxy=proxy,
+                headers=asset.headers,
+            )
+            custom_assets.append(
+                CustomTemplateAsset(
+                    key=asset.key,
+                    path=asset_path,
+                    url=asset.url,
+                    headers=asset.headers,
+                    circle_size=asset.circle_size,
+                    width=asset.width,
+                    max_width=asset.max_width,
+                    max_height=asset.max_height,
+                )
+            )
+        custom_template = CustomTemplatePayload(
+            template_dir=custom_template.template_dir,
+            template_name=custom_template.template_name,
+            data=custom_template.data,
+            assets=tuple(custom_assets),
+            fade_bottom=custom_template.fade_bottom,
+            footer=custom_template.footer,
+        )
+
     return PreviewCard(
         platform_name=card.platform_name,
         platform_display_name=card.platform_display_name,
@@ -316,6 +354,7 @@ async def ensure_card_assets(card: PreviewCard, *, proxy: str | None = None) -> 
         video_duration=card.video_duration,
         video_quality=card.video_quality,
         card_type=card.card_type,
+        custom_template=custom_template,
     )
 
 
@@ -451,6 +490,91 @@ def _apply_preview_cutoff(image_bytes: bytes, *, video: bool) -> bytes:
     return encode_png(image)
 
 
+def _apply_bottom_fade(image_bytes: bytes) -> bytes:
+    """内容截断时在页脚上方叠加平滑白色渐隐遮罩。"""
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        image = source.convert("RGBA")
+    footer_px = round(38 * (CARD_OUTPUT_WIDTH / CARD_WIDTH))
+    fade_bottom = max(0, image.height - footer_px)
+    fade_height = min(260, max(0, fade_bottom - 560))
+    if fade_height <= 0:
+        return image_bytes
+    fade_top = fade_bottom - fade_height
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    for offset in range(fade_height):
+        progress = (offset + 1) / fade_height
+        alpha = round(255 * (progress**1.75))
+        draw.line(
+            (0, fade_top + offset, image.width, fade_top + offset),
+            fill=(255, 255, 255, alpha),
+        )
+    image = Image.alpha_composite(image, overlay)
+    return encode_png(image)
+
+
+def _resolve_custom_template(custom: CustomTemplatePayload) -> tuple[Path, str]:
+    """校验解析器自带模板必须位于内置或第三方解析器包目录内。"""
+    relative = Path(custom.template_name)
+    if (
+        not custom.template_name
+        or relative.is_absolute()
+        or relative.suffix.lower() != ".html"
+        or ".." in relative.parts
+        or len(relative.parts) != 1
+    ):
+        raise ValueError(f"自定义模板文件名无效：{custom.template_name}")
+
+    resolved_dir = custom.template_dir.resolve(strict=True)
+    allowed_roots = (BUILTIN_PARSERS_DIR.resolve(), THIRDPARTY_PARSERS_DIR.resolve())
+    if not any(resolved_dir != root and resolved_dir.is_relative_to(root) for root in allowed_roots):
+        raise ValueError(f"自定义模板目录越界被拒绝：{custom.template_dir.name}")
+
+    resolved_file = (resolved_dir / custom.template_name).resolve(strict=True)
+    if resolved_file.parent != resolved_dir or not resolved_file.is_file():
+        raise ValueError(f"自定义模板文件不存在：{custom.template_name}")
+    return resolved_dir, custom.template_name
+
+
+def _prepare_custom_asset_uris(assets: tuple[CustomTemplateAsset, ...]) -> dict[str, str]:
+    uris: dict[str, str] = {}
+    for asset in assets:
+        if asset.path is None or not asset.path.is_file():
+            continue
+        try:
+            image = read_rgba(asset.path)
+        except (OSError, ValueError):
+            continue
+        if asset.circle_size is not None:
+            image = circle(image, asset.circle_size)
+        else:
+            if asset.width is not None and image.width != asset.width:
+                image = fit_width(image, asset.width)
+            elif asset.max_width is not None and image.width > asset.max_width:
+                image = fit_width(image, asset.max_width)
+            if asset.max_height is not None and image.height > asset.max_height:
+                image = image.crop((0, 0, image.width, asset.max_height))
+                fade_h = min(140, image.height // 4)
+                if fade_h > 0:
+                    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+                    draw = ImageDraw.Draw(overlay)
+                    top = image.height - fade_h
+                    for offset in range(fade_h):
+                        alpha = round(255 * ((offset + 1) / fade_h) ** 1.6)
+                        draw.line((0, top + offset, image.width, top + offset), fill=(255, 255, 255, alpha))
+                    image = Image.alpha_composite(image, overlay)
+        uris[asset.key] = data_uri(image)
+    return uris
+
+
+def _render_custom_html(custom: CustomTemplatePayload) -> str:
+    template_dir, template_name = _resolve_custom_template(custom)
+    asset_uris = _prepare_custom_asset_uris(custom.assets)
+    environment = _skin_environment(template_dir)
+    template: Template = environment.get_template(template_name)
+    return template.render(data=custom.data, assets=asset_uris, footer=custom.footer)
+
+
 def _compress_large_render(image_bytes: bytes, *, video: bool) -> bytes:
     """把超过 2 MB 的渲染图转换为 JPEG。"""
     if len(image_bytes) <= LARGE_RENDER_COMPRESSION_BYTES:
@@ -488,25 +612,35 @@ async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) ->
     ready_card = await ensure_card_assets(card, proxy=proxy)
     pack_dir = package.pack_dir
     manifest = package.manifest
-    environment = _skin_environment(pack_dir)
-    template_name, metric_color = _select_template(ready_card, manifest)
-    context = await _prepare_context(
-        ready_card,
-        package,
-        proxy=proxy,
-        template_name=template_name,
-        metric_color=metric_color,
-    )
-    html = await asyncio.to_thread(
-        _render_skin_html,
-        ready_card,
-        pack_dir,
-        manifest,
-        environment,
-        context,
-    )
 
-    image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
+    # 皮肤包显式声明了平台专属模板时优先使用皮肤包，否则回退解析器自带模板。
+    platform_template = f"{ready_card.platform_name}.html"
+    use_custom = ready_card.custom_template is not None and platform_template not in manifest.templates.values()
+    if use_custom and ready_card.custom_template is not None:
+        custom = ready_card.custom_template
+        html = await asyncio.to_thread(_render_custom_html, custom)
+        image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
+        if custom.fade_bottom:
+            image_bytes = await asyncio.to_thread(_apply_bottom_fade, image_bytes)
+    else:
+        environment = _skin_environment(pack_dir)
+        template_name, metric_color = _select_template(ready_card, manifest)
+        context = await _prepare_context(
+            ready_card,
+            package,
+            proxy=proxy,
+            template_name=template_name,
+            metric_color=metric_color,
+        )
+        html = await asyncio.to_thread(
+            _render_skin_html,
+            ready_card,
+            pack_dir,
+            manifest,
+            environment,
+            context,
+        )
+        image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
     if large_render_compression_enabled():
         image_bytes = await asyncio.to_thread(_compress_large_render, image_bytes, video=dark)
     return image_bytes

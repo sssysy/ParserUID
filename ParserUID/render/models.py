@@ -78,6 +78,32 @@ class Comment:
 
 
 @dataclass(frozen=True, slots=True)
+class CustomTemplateAsset:
+    """解析器自定义模板声明的托管图片资产。"""
+
+    key: str
+    path: Path | None = None
+    url: str | None = None
+    headers: Mapping[str, str] = field(default_factory=dict)
+    circle_size: int | None = None
+    width: int | None = None
+    max_width: int | None = None
+    max_height: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CustomTemplatePayload:
+    """解析器自带 Jinja 模板的安全渲染载荷。"""
+
+    template_dir: Path
+    template_name: str
+    data: object
+    assets: tuple[CustomTemplateAsset, ...] = ()
+    fade_bottom: bool = False
+    footer: str = "Create by GsCore & Power by ParserUID"
+
+
+@dataclass(frozen=True, slots=True)
 class PreviewCard:
     """渲染器接受的平台无关卡片数据。"""
 
@@ -100,6 +126,7 @@ class PreviewCard:
     video_duration: str | None = None
     video_quality: str | None = None
     card_type: str = "common"
+    custom_template: CustomTemplatePayload | None = None
 
     @property
     def is_video(self) -> bool:
