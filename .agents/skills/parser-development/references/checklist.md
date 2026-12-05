@@ -1,131 +1,35 @@
-# 平台解析器检查清单
+# 平台解析器专项检查清单
 
-## 架构与注册
+> 通用代码红线、导入规范、异步约束、日志脱敏与修 Bug 纪律见根目录 `AGENTS.md`，此处只列解析器专属验收项。
 
-- [ ] 解析器是 `ParserUID/parsers/<name>/` 包，不在 `parser.py` 增加平台分支。
-- [ ] 第三方解析器位于 `data/ParserUID/addons/parsers/<name>/`。
-- [ ] `__init__.py` 导出 `PARSER`，且不执行 I/O。
-- [ ] 目录名、`config.json.name`、`PARSER.platform.name` 一致。
-- [ ] 没有通过修改 `parsers/__init__.py`、全局配置或注册清单添加平台。
-- [ ] 关键词在所有内置和第三方解析器中唯一。
-- [ ] 重复关键词会拒绝注册并记录两个平台。
-- [ ] 注册器不可用时，明确失败原因。
-- [ ] 命令写在解析器包的 `__init__.py`；没有新建字面的 `init.py`。
-- [ ] `__init__.py` 导入阶段只导出 `PARSER` 和注册触发器，不执行 I/O。
-- [ ] 平台命令没有被 `parsers/__init__.py` 或其他清单手工导入。
-- [ ] 命令使用 `SV` 注册，显式声明 `pm`、`area` 和 `block`；管理命令默认 `pm=0`。
-- [ ] 命令直接用 `bot.send()` 发送自身反馈；自动解析仍只使用 `@handle` 与 `send_info()`。
-- [ ] 命令通过 `active_instance()` 复用实例，临时实例在 `finally` 中关闭。
-- [ ] 命令登录和续期凭证只写 `data/ParserUID/cookies/`，并原子保存。
-- [ ] 扫码轮询有超时、过期和串行化保护，不创建未回收的后台任务。
+## 包结构与注册
 
-## AI 工具声明
+- [ ] 内置解析器位于 `ParserUID/parsers/<name>/`，第三方位于 `data/ParserUID/addons/parsers/<name>/`；目录名、`config.json.name`、`PARSER.platform.name` 三者一致。
+- [ ] `__init__.py` 导出 `PARSER`（未新建字面 `init.py`），导入期与 `__init__` 不发起网络请求或启动长任务。
+- [ ] 未通过修改 `parsers/__init__.py`、`utils/registry.py`、`parser.py` 或全局 `config.py` 接入平台。
+- [ ] `@handle(keyword, pattern)` 的关键词全局唯一，正则匹配明确 host/path，不抢占其他平台。
+- [ ] `config.json` 合法、`default_enabled` 为 `false`，敏感字段标记 `secret: true`。
 
-- [ ] AI 工具实现与 `AiToolSpec` 声明位于解析器包内，例如 `ai_summary.py`。
-- [ ] 解析器通过 `build_ai_tools()` 返回声明，没有直接调用 `@ai_tools`。
-- [ ] 没有在 `parser.py`、`parsers/__init__.py` 或平台清单中注册 AI 工具。
-- [ ] 工具名在所有解析器中唯一，冲突时由插件保留首个并记录两个平台。
-- [ ] 只注册已启用解析器的工具；停用或热重载后旧工具被摘除。
-- [ ] 工具函数为 `async`，参数与返回值有可追踪类型注解。
-- [ ] `visible_when` 是廉价内存判定，无 `deps` 时返回 `True`。
-- [ ] 工具只返回纯文本，不发送消息、图片或文件。
-- [ ] 工具失败返回简短可读文本，日志不含 Cookie、签名或完整敏感 URL。
-- [ ] 解析器未启用或工具不存在时，工具返回明确提示而非抛出未处理异常。
+## 解析、卡片与媒体
 
-## 帮助与命令图标
+- [ ] 通过 `self.send_info()` 发送预览卡片；仅在标准 `common`/`video` 无法表达时使用 `CustomTemplatePayload` 并限制模板在包内目录。
+- [ ] 预览卡片发出前不触发最终媒体下载；通过 `self.result([...])` 按发送顺序返回明确内容项，不提前调用 `path()`。
+- [ ] 自动解析链路未直接构造 `MessageSegment`、未调用 `bot.send()`、未绕过 `self.downloader` 自建下载器或私有缓存。
+- [ ] 外部 API 响应使用 `msgspec.Struct` 或 dataclass 建模；失败抛出 `ParseException` 或其子类，不返回占位媒体。
 
-- [ ] `help.json` 位于解析器包根目录下，顶层格式严格为 `{"data": [...]}`。
-- [ ] 解析器只提供 `data` 命令项，没有伪造顶层分类标题或分类描述。
-- [ ] `help.json` 中的命令名称与 `__init__.py` 中通过 `SV` 注册的实际命令匹配。
-- [ ] 管理类命令（如扫码登录、凭据清理）显式设置 `need_admin: true`。
-- [ ] 自定义命令图标存放在解析器包内 `icon_path/` 目录，且为 `.png` 格式。
-- [ ] 图标文件名与命令名一致（如 `酷狗登录.png`）。
-- [ ] **严禁在解析器 `icon_path/` 中提供 `通用.png`**。
-- [ ] 解析器命令、解析流程或卡片使用的其他静态图片存放在同包 `texture2d/`，未混入 `icon_path/`。
+## 包内命令、帮助与 AI 工具（按需）
 
-## 匹配与解析
+- [ ] 平台命令注册在包内 `__init__.py` 的 `SV` 上，显式声明 `pm`、`area`、`block`（登录/凭据类默认 `pm=0`）；优先复用 `active_instance()`，临时实例在 `finally` 中 `close()`。
+- [ ] 扫码/Token 凭证原子写入 `data/ParserUID/cookies/`，配置值写入 `data/ParserUID/parser_config/<name>.json`。
+- [ ] `help.json` 格式为 `{"data": [...]}`，管理命令标 `need_admin: true`；`icon_path/` 仅放命令同名 PNG 且**严禁提供 `通用.png`**；其他静态素材放 `texture2d/`。
+- [ ] AI 工具通过 `build_ai_tools()` 返回 `AiToolSpec`（未直接调用 `@ai_tools`），工具名唯一、只返回纯文本、`visible_when` 廉价且无 `deps` 返回 `True`。
 
-- [ ] 所有链接入口都使用 `@handle(keyword, pattern)`。
-- [ ] 关键词能有效缩小候选范围。
-- [ ] 正则匹配明确 host/path，不抢占其他平台链接。
-- [ ] 每条消息只解析首个命中的链接。
-- [ ] 首个命中解析器接受任务后停止传播。
-- [ ] 平台之间没有优先级。
-- [ ] 配置通过基类读取，没有散落的原始配置访问。
-- [ ] `__init__` 不发起网络请求，也不执行长时间阻塞操作。
-- [ ] API 请求使用基类注入的异步会话。
-- [ ] 访问失败或认证失败转换为 `ParseException` 或其子类。
+## 验证与交付
 
-## 描述与媒体
-
-- [ ] 通过 `send_info()` 发送预览卡片。
-- [ ] 卡片只使用结构化 `Description` 数据，不拼 HTML。
-- [ ] 描述卡片发出前没有启动最终媒体下载。
-- [ ] 最终结果是按发送顺序排列的 `result([...])`。
-- [ ] 图片、视频、音频、文件使用明确的公共内容类型。
-- [ ] 没有用字符串冒充媒体。
-- [ ] 没有发送分组、媒体类型重排或占位媒体。
-- [ ] 解析器没有直接构造 GsCore 消息段。
-- [ ] 解析器没有直接调用 `bot.send()`。
-- [ ] 合并转发和文字回退由发送层处理。
-
-## 配置
-
-- [ ] 默认值和字段定义位于解析器包内 `config.json`。
-- [ ] 用户值位于 `data/ParserUID/parser_config/<name>.json`。
-- [ ] 所有解析器的 `default_enabled` 为 `false`。
-- [ ] 修改默认值没有覆盖已有用户配置中的 `enabled`。
-- [ ] 敏感字段标记 `secret: true`，配置列表接口不回显原值。
-- [ ] 解析器启停和皮肤选择只在网页配置页。
-- [ ] 其他阈值位于插件普通配置。
-- [ ] 没有为解析器字段另设第二个启用来源。
-
-## 第三方解析器
-
-- [ ] 只扫描 `data/ParserUID/addons/parsers/` 的直接子目录。
-- [ ] 不把第三方目录加入全局 `sys.path`。
-- [ ] 只接受受限目录内的相对路径。
-- [ ] 与内置解析器同名时拒绝注册。
-- [ ] 第三方解析器默认不启用。
-- [ ] 不要求签名、版本校验或自动更新。
-- [ ] 导入失败只跳过该解析器，不影响其他解析器。
-
-## 渲染
-
-- [ ] 卡片只经 `ParserUID/utils/render/render.py` 渲染。
-- [ ] 解析器不直接导入皮肤包内部模块。
-- [ ] 皮肤包不访问任意路径，不引用外部脚本。
-- [ ] 合并转发失败回退为文字，不生成图文回退卡片。
-
-## 网络、下载与安全
-
-- [ ] 网络 I/O 全异步，超时和重试有限。
-- [ ] 通用下载经过 `ParserUID/utils/downloader.py`。
-- [ ] 下载器复用框架 `download_file.download`。
-- [ ] 阻塞的同步库调用经过 `asyncio.to_thread()`。
-- [ ] Cookie、Token、缓存和临时文件只写数据目录。
-- [ ] 日志不含凭证、签名、完整敏感 URL 或原始响应。
-- [ ] 用户错误信息不暴露堆栈、路径或内部异常对象。
-- [ ] 新增会话、任务和调度器都有释放路径。
-
-## 代码规范
-
-- [ ] 函数和方法都有可追踪的类型注解。
-- [ ] 没有 `Any`、`cast()`、`type: ignore`。
-- [ ] 没有用 `getattr` 或 `dict.get` 默认值兜底。
-- [ ] 没有用 `try/except` 吞掉未知异常。
-- [ ] 平台响应模型已显式定义并经过类型守卫。
-- [ ] import 直达具体模块，没有聚合转发业务函数。
-- [ ] 注释不超过两行，每行不超过 88 个字符。
-
-## 测试与验证
-
-- [ ] 网络测试使用模拟会话，不依赖真实 Cookie 或线上站点。
-- [ ] 注册测试证明解析器可被发现、身份一致、关键词可匹配。
-- [ ] 配置测试证明用户配置可创建、校验和启停。
-- [ ] 测试证明解析器默认不启用。
-- [ ] 测试证明禁用解析器不进入匹配快照。
-- [ ] 修改 `config.json` 后已校验 JSON。
-- [ ] `python -m ruff check ParserUID` 通过。
-- [ ] `python -m ruff format --check ParserUID` 通过。
-- [ ] `python -m basedpyright ParserUID` 通过。
+- [ ] 离线测试（模拟会话/响应，不依赖真实账号与站点）覆盖注册、匹配、模型转换、配置默认值与错误脱敏。
+- [ ] 修改 `config.json` / `help.json` 后已校验 JSON 合法性。
+- [ ] 交付命令全绿：
+  ```powershell
+  python -m ruff check ParserUID
+  python -m ruff format --check ParserUID
+  ```

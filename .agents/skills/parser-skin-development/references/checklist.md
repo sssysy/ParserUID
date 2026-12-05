@@ -1,49 +1,26 @@
-# 皮肤交付检查
+# 皮肤专项交付检查
 
-## 结构
+> 通用代码红线、导入规范、异步约束与产物路径红线见根目录 `AGENTS.md`，此处只列皮肤与渲染专属验收项。
 
-- [ ] 内置皮肤位于 `ParserUID/render/pack/<name>/`，第三方皮肤位于
-      `data/ParserUID/addons/skins/<name>/`。
-- [ ] `manifest.json` 是合法 JSON，`name` 与目录名一致，`templates.default` 存在。
-- [ ] HTML 位于 Jinja 模板，入口是 `common.html` / `video.html` / `default.html`。
-- [ ] `context.py` 只导出 `prepare_context(card)` 并返回映射，不返回 HTML。
-- [ ] 没有依赖默认皮肤私有 `TemplateCard`，除非明确记录耦合原因。
-- [ ] 没有读取任意路径、访问网络、执行外部脚本或直接发送消息。
+## 结构与契约
 
-## 数据与图片
+- [ ] 内置皮肤位于 `ParserUID/render/pack/<name>/`，第三方皮肤位于 `data/ParserUID/addons/skins/<name>/`。
+- [ ] `manifest.json` 为合法 JSON，`name` 与目录名一致，`templates.default` 存在且均为包内相对 `.html` 路径；`metric_colors` 颜色值合法。
+- [ ] HTML 位于 Jinja 模板，`context.py` 只导出 `prepare_context(...)` 并返回映射，未在 Python 中拼接完整 HTML。
+- [ ] 未导入解析器包、未访问网络、未读取越界路径、未直接发送消息。
 
-- [ ] `cover_path`、`avatar_path`、`block.path` 为 `None` 时不会崩溃。
-- [ ] 缺失图片有 CSS 占位或 `empty_image_placeholder()`。
-- [ ] 文本和属性通过 Jinja autoescape 输出，没有随意使用 `|safe`。
-- [ ] 图片使用 `helpers.data_uri()`，透明图保持 PNG/RGBA。
-- [ ] 正文块保持原顺序，没有按媒体类型重排。
-- [ ] 圆角、圆形、渐隐和模糊优先用 helpers 预处理。
+## 数据、图片与 `pytakumi` 兼容
 
-## Takumi
+- [ ] `cover_path`、`avatar_path`、`block.path` 为 `None` 或文件缺失时安全降级（CSS 占位或 `empty_image_placeholder()`）。
+- [ ] 文本与属性走 Jinja autoescape 输出，未随意使用 `|safe`；无外部 CDN、远程脚本、远程字体或 `file://` 路径。
+- [ ] 图片经 `helpers.data_uri()` 传入，透明素材保持 RGBA/PNG；正文 `blocks` 保持原顺序不重排。
+- [ ] 普通卡片按 620px 逻辑宽（输出 1000px）、视频卡片按 1000px 逻辑宽设计；未依赖 `zoom`、`backdrop-filter`、`mix-blend-mode`。
 
-- [ ] 普通卡片按 620 逻辑宽度设计，视频卡片按 1000 逻辑宽度设计。
-- [ ] 不依赖 `zoom`、`mask-image`、`mix-blend-mode` 或不稳定 SVG。
-- [ ] 字体优先 `MiSans`，没有依赖未注册的远程字体。
-- [ ] 没有外部 CDN、远程图片或 `file://` 路径。
+## 验证与交付
 
-## 验证
-
-- [ ] 用 `docs/output/` 中的本地卡片和图片做离线检查。
-- [ ] 调用 `render_preview(card, skin="<name>")` 并检查 PNG 签名与宽度。
-- [ ] 平台专属模板、类型模板和 `default` 的逐级回退顺序经过验证。
-- [ ] 覆盖无封面、无头像、空评论、图片块缺失等空值场景。
-- [ ] 未知皮肤名抛出明确异常。
-- [ ] 修改已有皮肤后清理 `data/ParserUID/render_cache/` 或提升
-      `runtime._RENDER_VERSION`。
-
-## 交付命令
-
-在插件根目录运行：
-
-```powershell
-python -m ruff check ParserUID
-python -m ruff format --check ParserUID
-python -m basedpyright ParserUID
-```
-
-如果新增或修改了皮肤渲染路径，用 `docs/output/` 下的本地素材执行一次出图检查。
+- [ ] 在 `docs/output/` 使用本地卡片与图片调用 `render_preview(card, skin="<name>")`，确认 PNG 签名、宽度、空值场景及模板回退顺序（含超 8192px 裁切与未知皮肤报错）。
+- [ ] 交付命令全绿：
+  ```powershell
+  python -m ruff check ParserUID
+  python -m ruff format --check ParserUID
+  ```
