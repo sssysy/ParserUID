@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 
 from .content import clean_text, normalize_media_url
+from ...render.models import BadgeItem, KeyValueItem
 from ...core.exceptions import ParseException
 
 
@@ -18,6 +19,9 @@ class GameContent:
     appid: str
     steam_appid: int | None
     game_type: str
+    about: str = ""
+    badges: tuple[BadgeItem, ...] = ()
+    specs: tuple[KeyValueItem, ...] = ()
 
 
 def canonical_game_url(appid: str, game_type: str) -> str:
@@ -129,6 +133,7 @@ def build_game_content(
     steam_appid = _steam_appid(game, appid)
     title = _game_title(game)
     description = _game_description(html_text, game, intro)
+    about, badges, specs = _game_structured_fields(html_text, game, intro)
     images = _game_images(game, html_text)
     return GameContent(
         title=title,
@@ -138,6 +143,9 @@ def build_game_content(
         appid=appid,
         steam_appid=steam_appid,
         game_type=game_type,
+        about=about,
+        badges=badges,
+        specs=specs,
     )
 
 
@@ -150,6 +158,7 @@ def build_game_content_from_info(
 ) -> GameContent:
     title = _game_title(game)
     description = _game_description("", game, intro)
+    about, badges, specs = _game_structured_fields("", game, intro)
     images = _game_images_from_info(game)
     steam_appid = _steam_appid(game, appid)
     return GameContent(
@@ -160,6 +169,9 @@ def build_game_content_from_info(
         appid=appid,
         steam_appid=steam_appid,
         game_type=game_type,
+        about=about,
+        badges=badges,
+        specs=specs,
     )
 
 
@@ -221,6 +233,91 @@ def _game_description(html_text: str, game: dict[str, object], intro: dict[str, 
         if yuan:
             lines.append(f"当前价格：¥ {yuan:g}")
     return "\n\n".join(lines).strip()
+
+
+def _game_structured_fields(
+    html_text: str,
+    game: dict[str, object],
+    intro: dict[str, object],
+) -> tuple[str, tuple[BadgeItem, ...], tuple[KeyValueItem, ...]]:
+    about = _strip_tags(str(intro.get("about_the_game") or ""))
+    badges: list[BadgeItem] = []
+    specs: list[KeyValueItem] = []
+
+    score = str(game.get("score") or "").strip()
+    if score:
+        badges.append(BadgeItem(f"小黑盒 {score} 分", "warning"))
+        stats = game.get("comment_stats")
+        count = stats.get("score_comment") if isinstance(stats, dict) else None
+        score_text = f"{score}（{_people(count)}）" if isinstance(count, int) and count > 0 else score
+        specs.append(KeyValueItem("小黑盒评分", score_text))
+
+    release = _date(str(intro.get("release_date") or ""))
+    if release:
+        specs.append(KeyValueItem("发售日期", release))
+
+    price = game.get("price")
+    if isinstance(price, dict):
+        initial = str(price.get("initial") or price.get("current") or "").replace("¥", "").strip()
+        lowest = str(price.get("lowest_price") or "").replace("¥", "").strip()
+        if lowest:
+            badges.append(BadgeItem(f"史低 ¥ {lowest}", "success"))
+        if initial and lowest:
+            specs.append(KeyValueItem("当前价格", f"¥ {initial}（史低 ¥ {lowest}）"))
+        elif initial:
+            specs.append(KeyValueItem("当前价格", f"¥ {initial}"))
+        elif lowest:
+            specs.append(KeyValueItem("史低价格", f"¥ {lowest}"))
+
+    heybox_price = game.get("heybox_price")
+    if isinstance(heybox_price, dict):
+        coin = heybox_price.get("cost_coin")
+        try:
+            yuan = int(coin) / 1000
+        except (TypeError, ValueError):
+            yuan = 0
+        if yuan:
+            specs.append(KeyValueItem("黑盒价格", f"¥ {yuan:g}"))
+
+    developers = _company(intro.get("developers"))
+    if developers:
+        specs.append(KeyValueItem("开发商", developers))
+    publishers = _company(intro.get("publishers"))
+    if publishers:
+        specs.append(KeyValueItem("发行商", publishers))
+
+    for tag in _game_tag_list(html_text, game):
+        badges.append(BadgeItem(tag, "info" if len(badges) <= 2 else "neutral"))
+
+    return about, tuple(badges[:8]), tuple(specs)
+
+
+def _game_tag_list(html_text: str, game: dict[str, object]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+
+    def push(value: str) -> None:
+        cleaned = value.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+
+    raw_tags = game.get("tags")
+    if isinstance(raw_tags, list):
+        for item in raw_tags:
+            if isinstance(item, str):
+                push(item)
+            elif isinstance(item, dict):
+                name = item.get("name") or item.get("tag")
+                if isinstance(name, str):
+                    push(name)
+
+    if html_text:
+        matched = re.search(r'<div class="row-2">.*?<div class="tags">(.*?)</div></div>', html_text, re.S | re.I)
+        if matched:
+            for item in re.findall(r'<p class="tag"[^>]*>(.*?)</p>', matched.group(1), re.S | re.I):
+                push(_strip_tags(item))
+    return result
 
 
 def _game_images(game: dict[str, object], html_text: str) -> list[str]:

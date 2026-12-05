@@ -226,6 +226,25 @@ def get_parser_logo_path(dir_path: Path) -> Path | None:
     return resolved
 
 
+def get_parser_templates_dir(dir_path: Path) -> Path | None:
+    """只接受解析器包根目录内的 templates 目录。"""
+    templates_dir = dir_path / "templates"
+    if not templates_dir.is_dir():
+        return None
+    try:
+        resolved = templates_dir.resolve(strict=True)
+        root = dir_path.resolve(strict=True)
+    except OSError as exc:
+        logger.warning(
+            f"[Parser·注册] templates 目录无效 | name={dir_path.name} | error={type(exc).__name__}",
+        )
+        return None
+    if resolved.parent != root or not resolved.is_dir():
+        logger.warning(f"[Parser·注册] templates 必须位于解析器包根目录 | name={dir_path.name}")
+        return None
+    return resolved
+
+
 @to_thread
 def _load_registry_sync() -> RegistrySnapshot:
     active_parsers: dict[str, BaseParser] = {}
@@ -284,6 +303,7 @@ def _load_registry_sync() -> RegistrySnapshot:
         try:
             instance = parser_cls(config=user_config)
             instance.set_logo_path(get_parser_logo_path(child))
+            instance.set_templates_dir(get_parser_templates_dir(child))
         except Exception as exc:
             detail = f" | attribute={exc.name}" if isinstance(exc, AttributeError) and exc.name else ""
             logger.warning(

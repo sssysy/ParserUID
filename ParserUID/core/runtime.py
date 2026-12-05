@@ -6,7 +6,7 @@ import re
 import time
 import random
 import asyncio
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from dataclasses import field, dataclass
 from urllib.parse import urlsplit
 from collections.abc import Callable, Sequence, Awaitable
@@ -39,6 +39,13 @@ from .exceptions import (
 from ..media.cache import close_cache_tasks, schedule_size_cleanup
 from ..render.models import PreviewCard
 from ..parsers.config import ParserItemConfig
+from ..delivery.models import (
+    DeliveryPlan,
+    RenderCardItem,
+    DeliveryOutcome,
+    MediaOrTextItem,
+    AlternativeGroup,
+)
 from ..delivery.onebot import react_to_trigger_message
 from ..render.settings import init_skin_pack
 
@@ -47,6 +54,17 @@ class Platform(Protocol):
     """解析器声明的平台展示信息。"""
 
     display_name: str
+
+
+@runtime_checkable
+class PlanParserEntry(Protocol):
+    """支持无副作用声明式投递计划的解析器接口。"""
+
+    async def parse_plan(
+        self,
+        keyword: str,
+        searched: re.Match[str],
+    ) -> DeliveryPlan: ...
 
 
 class ParserEntry(Protocol):
@@ -89,6 +107,7 @@ class ParserRegistry(Protocol):
 DescriptionSink = Callable[[PreviewCard], Awaitable[None]]
 SendDescription = Callable[[Bot, Event, PreviewCard], Awaitable[None]]
 SendResult = Callable[[Bot, Event, Sequence[ContentItem]], Awaitable[bool]]
+ExecutePlan = Callable[[Bot, Event, DeliveryPlan], Awaitable[DeliveryOutcome]]
 
 
 @dataclass
@@ -159,6 +178,12 @@ async def _default_send_result(
     return await send_result_for_event(bot, ev, result)
 
 
+async def _default_execute_plan(bot: Bot, ev: Event, plan: DeliveryPlan) -> DeliveryOutcome:
+    from ..delivery.pipeline import execute_delivery_plan
+
+    return await execute_delivery_plan(bot, ev, plan)
+
+
 class ParserRuntime:
     """解析任务去重、超时与生命周期管理。"""
 
@@ -168,11 +193,14 @@ class ParserRuntime:
         *,
         send_description: SendDescription | None = None,
         send_result: SendResult | None = None,
+        execute_plan: ExecutePlan | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.registry = registry
+        self._custom_legacy_callbacks = send_description is not None or send_result is not None
         self._send_description = send_description or _default_send_description
         self._send_result = send_result or _default_send_result
+        self._execute_plan = execute_plan or _default_execute_plan
         self._clock = clock
         self._message_claims = _ExpiringClaims(600.0)
         self._ai_block_claims = _ExpiringClaims(60.0)
@@ -311,15 +339,49 @@ class ParserRuntime:
             schedule_size_cleanup()
 
     async def _parse_and_send(self, bot: Bot, ev: Event, matched: ParserMatch) -> None:
+        parser = matched.parser
+        if isinstance(parser, PlanParserEntry):
+            plan = await parser.parse_plan(matched.keyword, matched.searched)
+            if not self._custom_legacy_callbacks:
+                await self._execute_plan(bot, ev, plan)
+                return
+            await self._dispatch_plan_to_legacy_callbacks(bot, ev, plan)
+            return
+
         async def desc_sink(description: PreviewCard) -> None:
             await self._send_description(bot, ev, description)
 
-        result = await matched.parser.parse(
+        result = await parser.parse(
             matched.keyword,
             matched.searched,
             desc_sink=desc_sink,
         )
         await self._send_result(bot, ev, result)
+
+    async def _dispatch_plan_to_legacy_callbacks(
+        self,
+        bot: Bot,
+        ev: Event,
+        plan: DeliveryPlan,
+    ) -> None:
+        send_preview = bool(parser_config.get_config("send_render_preview").data)
+        send_result = bool(parser_config.get_config("send_parse_result").data)
+        contents: list[ContentItem] = []
+        for stage in plan.stages:
+            if stage.required_config_flag == "send_render_preview" and not send_preview:
+                continue
+            if stage.required_config_flag == "send_parse_result" and not send_result:
+                continue
+            for entry in stage.entries:
+                if isinstance(entry, RenderCardItem) and isinstance(entry.card, PreviewCard):
+                    await self._send_description(bot, ev, entry.card)
+                elif isinstance(entry, MediaOrTextItem):
+                    contents.append(entry.content)
+                elif isinstance(entry, AlternativeGroup):
+                    for candidate in entry.candidates:
+                        if isinstance(candidate, MediaOrTextItem):
+                            contents.append(candidate.content)
+        await self._send_result(bot, ev, contents)
 
     async def _notify_error(self, bot: Bot, message: str) -> None:
         try:

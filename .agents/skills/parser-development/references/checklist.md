@@ -6,14 +6,14 @@
 
 - [ ] 内置解析器位于 `ParserUID/parsers/<name>/`，第三方位于 `data/ParserUID/addons/parsers/<name>/`；目录名、`config.json.name`、`PARSER.platform.name` 三者一致。
 - [ ] `__init__.py` 导出 `PARSER`（未新建字面 `init.py`），导入期与 `__init__` 不发起网络请求或启动长任务。
-- [ ] 未通过修改 `parsers/__init__.py`、`utils/registry.py`、`parser.py` 或全局 `config.py` 接入平台。
+- [ ] 未通过修改 `parsers/__init__.py`、`core/registry.py`、`core/runtime.py` 或全局 `core/config.py` 接入平台。
 - [ ] `@handle(keyword, pattern)` 的关键词全局唯一，正则匹配明确 host/path，不抢占其他平台。
 - [ ] `config.json` 合法、`default_enabled` 为 `false`，敏感字段标记 `secret: true`。
 
 ## 解析、卡片与媒体
 
-- [ ] 通过 `self.send_info()` 发送预览卡片；仅在标准 `common`/`video` 无法表达时使用 `CustomTemplatePayload` 并限制模板在包内目录。
-- [ ] 预览卡片发出前不触发最终媒体下载；通过 `self.result([...])` 按发送顺序返回明确内容项，不提前调用 `path()`。
+- [ ] 通过 `self.build_card()` + `self.plan()` / `self.card_only()` 返回声明式 `DeliveryPlan`（音乐类使用 `self.build_music_entries()`）；轻异构平台优先组合通用 `CardBlock`（`BadgeRowBlock` / `KeyValueBlock` / `CodeBlock` / `QuoteBlock` / `TableBlock`），专属版式放随包 `templates/`（支持 `manifest.json`、多视图 `.html` 与可选 `context.py`），直出图片使用 `RawImageCard`。
+- [ ] 预览卡片发出前不触发最终媒体下载；惰性内容项不提前调用 `path()`。
 - [ ] 自动解析链路未直接构造 `MessageSegment`、未调用 `bot.send()`、未绕过 `self.downloader` 自建下载器或私有缓存。
 - [ ] 外部 API 响应使用 `msgspec.Struct` 或 dataclass 建模；失败抛出 `ParseException` 或其子类，不返回占位媒体。
 

@@ -1,53 +1,36 @@
+"""统一发送层兼容门面：对外保留稳定接口，核心投递收口至 delivery/pipeline.py。"""
+
 from __future__ import annotations
 
 from pathlib import Path
 from contextvars import ContextVar
-from dataclasses import dataclass
-from urllib.parse import urlsplit, urlunsplit
 from collections.abc import Sequence
 
-import httpx
-
 from gsuid_core.bot import Bot
-from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 from gsuid_core.models import Event, Message
-from gsuid_core.segment import MessageSegment
-from gsuid_core.utils.plugins_config.gs_config import sp_config
 
-from .onebot import send_music_card, onebot_call_api_available
-from .music_card import sign_music_card
-from ..core.config import parser_config, max_file_size_bytes
-from ..core.models import (
-    MediaKind,
-    ContentItem,
-    ResultSummary,
-    NamedMediaProtocol,
-    TextContentProtocol,
-    LyricContentProtocol,
-    MediaContentProtocol,
-    MusicCardContentProtocol,
+from .models import (
+    DeliveryPlan,
+    DeliveryStage,
+    RenderCardItem,
+    entries_from_legacy_contents,
 )
-from ..media.ffmpeg import probe_duration
-from ..render.models import PreviewCard
-from ..core.exceptions import (
-    DEFAULT_USER_ERROR,
-    ParseException,
-    MusicCardException,
-    ResourceLimitException,
-    sanitize_error_text,
+from .pipeline import (
+    MEDIA_LABELS as MEDIA_LABELS,
+    validate_contents,
+    build_text_fallback as build_text_fallback,
+    execute_delivery_plan,
+    build_media_segment_sync,
+    send_image_bytes_or_path,
+    build_single_content_segments,
 )
-from ..core.text_utils import format_size_bytes, format_duration_seconds
-from ..render.settings import default_skin_pack
+from ..core.config import parser_config
+from ..core.models import MediaKind, ContentItem, ResultSummary
+from .capabilities import AdapterCapabilities, resolve_capabilities
+from ..render.models import Renderable
 
 _CURRENT_SEND_PROXY: ContextVar[str | None] = ContextVar("parser_uid_send_proxy", default=None)
-
-MEDIA_LABELS: dict[MediaKind, str] = {
-    "image": "图片",
-    "video": "视频",
-    "audio": "音频",
-    "file": "文件",
-}
 
 
 def send_proxy_context() -> ContextVar[str | None]:
@@ -55,73 +38,54 @@ def send_proxy_context() -> ContextVar[str | None]:
     return _CURRENT_SEND_PROXY
 
 
-@to_thread
-def _build_image_segment(image: Path | bytes) -> Message:
-    return MessageSegment.image(image)
+def _media_segment(path: Path, kind: MediaKind, file_name: str | None = None) -> Message:
+    """兼容辅助函数：按当前全局配置构建非图片媒体消息段。"""
+    return build_media_segment_sync(
+        path,
+        kind,
+        file_name,
+        send_music_as_voice=bool(parser_config.get_config("send_music_as_voice").data),
+    )
 
 
-@to_thread
-def _build_non_image_segment(path: Path, kind: MediaKind, file_name: str | None = None) -> Message:
-    return _media_segment(path, kind, file_name)
+async def _build_segments(
+    contents: Sequence[ContentItem],
+) -> tuple[list[Message], list[str]]:
+    """兼容辅助函数：按顺序将内容列表转换为消息段与失败提示。"""
+    caps = resolve_capabilities()
+    segments: list[Message] = []
+    failures: list[str] = []
+    for item in contents:
+        built = await build_single_content_segments(item, caps)
+        segments.extend(built.segments)
+        failures.extend(built.failures)
+    return segments, failures
 
 
-@to_thread
-def _read_file_size(path: Path) -> int:
-    return path.stat().st_size if path.is_file() else 0
+async def send_preview_card(bot: Bot, image: Path | bytes) -> bool:
+    """发送已由渲染层生成的预览卡片。"""
+    return await send_image_bytes_or_path(bot, image)
 
 
 async def send_description(
     bot: Bot,
     ev: Event,
-    description: PreviewCard,
+    description: Renderable,
 ) -> None:
-    """通过插件渲染器生成并发送描述卡片。"""
-    del ev
-    from ..render.runtime import render_preview
-
-    image_bytes = await render_preview(
-        description,
-        skin=default_skin_pack(),
+    """通过统一投递管线渲染并发送单张描述卡片。"""
+    caps = resolve_capabilities(ev)
+    plan = DeliveryPlan(
+        stages=(
+            DeliveryStage(
+                name="preview",
+                entries=(RenderCardItem(card=description, fallback_text=""),),
+            ),
+        ),
         proxy=_CURRENT_SEND_PROXY.get(),
     )
-    if not image_bytes:
-        logger.warning("[Parser·发送] 描述卡片渲染失败")
-        return
-    await send_preview_card(bot, image_bytes)
-
-
-def build_text_fallback(
-    summary: ResultSummary | None,
-    content_count: int,
-) -> str:
-    """构建不含媒体内容的简短文字摘要。"""
-    lines: list[str] = []
-    if summary is not None:
-        title = _single_line(summary.title)
-        author = _single_line(summary.author)
-        body = summary.text.strip()
-        source_url = _safe_source_url(summary.source_url)
-        if title:
-            lines.append(f"标题：{title}")
-        if author:
-            lines.append(f"作者：{author}")
-        if body:
-            lines.append(f"正文：{body}")
-        if source_url:
-            lines.append(f"来源：{source_url}")
-    lines.append(f"内容数量：{content_count}")
-    return "\n".join(lines)
-
-
-async def send_preview_card(bot: Bot, image: Path | bytes) -> bool:
-    """发送已由渲染层生成的预览卡片。"""
-    try:
-        segment = await _build_image_segment(image)
-    except OSError as exc:
-        logger.error(f"[Parser·发送] 预览卡片读取失败 | error_type={type(exc).__name__}")
-        return False
-
-    return await _send(bot, segment)
+    outcome = await execute_delivery_plan(bot, ev, plan, capabilities=caps)
+    if not outcome.sent:
+        logger.warning("[Parser·发送] 描述卡片渲染或发送失败")
 
 
 async def send_parse_result(
@@ -133,240 +97,38 @@ async def send_parse_result(
     supports_node: bool = True,
 ) -> bool:
     """按输入顺序发送解析结果；返回是否已交给 Core 发送队列。"""
-    _validate_contents(contents)
+    validate_contents(contents)
     if forward_threshold < 0:
         raise ValueError("合并转发阈值不能为负数")
     if not contents:
         logger.info("[Parser·发送] 解析结果为空，不发送")
         return False
 
-    if _has_music_card_candidate(contents):
-        return await _send_with_music_cards(
-            bot,
-            contents,
-            summary=summary,
-            forward_threshold=forward_threshold,
-            supports_node=supports_node,
-        )
-
-    should_merge = forward_threshold > 0 and len(contents) >= forward_threshold
-    if should_merge and not supports_node:
-        logger.warning(f"[Parser·发送] 合并转发不可用，发送文字摘要 | count={len(contents)}")
-        fallback = build_text_fallback(summary, len(contents))
-        return await _send(bot, MessageSegment.text(fallback))
-
-    segments, failures = await _build_segments(contents)
-    if not segments and not failures:
-        logger.warning("[Parser·发送] 没有可发送的内容")
-        return False
-
-    sent = False
-    if should_merge and segments:
-        logger.info(f"[Parser·发送] 使用合并转发 | count={len(contents)}")
-        sent = await _send(bot, [MessageSegment.node(segments)])
-    elif segments:
-        sent = await _send(bot, segments)
-
-    if failures:
-        # 失败提示独立发送，避免被合并转发适配器吞掉或延迟展示。
-        failure_sent = await _send(bot, MessageSegment.text("\n".join(failures)))
-        sent = failure_sent or sent
-    return sent
-
-
-def _has_music_card_candidate(
-    contents: Sequence[ContentItem],
-) -> bool:
-    if not bool(parser_config.get_config("send_qq_music_card").data) or not onebot_call_api_available():
-        return False
-    for item in contents:
-        if item.kind() == "audio" and isinstance(item, MusicCardContentProtocol):
-            if item.music_card is not None:
-                return True
-    return False
-
-
-async def _send_with_music_cards(
-    bot: Bot,
-    contents: Sequence[ContentItem],
-    *,
-    summary: ResultSummary | None,
-    forward_threshold: int,
-    supports_node: bool,
-) -> bool:
-    sent = False
-    failures: list[str] = []
-    pending: list[Message] = []
-    pending_count = 0
-    card_sent = False
-
-    async def flush_pending() -> None:
-        nonlocal sent, pending_count
-        if not pending:
-            return
-        if forward_threshold > 0 and pending_count >= forward_threshold:
-            if supports_node:
-                sent = await _send(bot, [MessageSegment.node(pending)]) or sent
-            else:
-                fallback = build_text_fallback(summary, pending_count)
-                sent = await _send(bot, MessageSegment.text(fallback)) or sent
-        else:
-            sent = await _send(bot, pending) or sent
-        pending.clear()
-        pending_count = 0
-
-    for item in contents:
-        if card_sent and isinstance(item, LyricContentProtocol):
-            continue
-        if item.kind() == "audio" and isinstance(item, MusicCardContentProtocol):
-            info = item.music_card
-            if info is not None:
-                try:
-                    signed_json = await sign_music_card(info)
-                except MusicCardException as exc:
-                    logger.warning(f"[Parser·音乐卡片] 签名失败，继续发送音频 | error_type={type(exc).__name__}")
-                else:
-                    await flush_pending()
-                    if await send_music_card(bot.ev, signed_json):
-                        sent = True
-                        card_sent = True
-
-        built = await _build_single_content(item)
-        pending.extend(built.segments)
-        failures.extend(built.failures)
-        pending_count += 1
-
-    await flush_pending()
-    if failures:
-        failure_sent = await _send(bot, MessageSegment.text("\n".join(failures)))
-        sent = failure_sent or sent
-    return sent
-
-
-@dataclass(frozen=True, slots=True)
-class _BuiltContent:
-    segments: tuple[Message, ...] = ()
-    failures: tuple[str, ...] = ()
-
-
-async def _build_single_content(item: ContentItem) -> _BuiltContent:
-    kind = item.kind()
-    if kind == "text":
-        if not isinstance(item, TextContentProtocol):
-            raise TypeError("文本内容必须提供 text()")
-        text = item.text()
-        return _BuiltContent(segments=(MessageSegment.text(text),) if text else ())
-    if not isinstance(item, MediaContentProtocol):
-        raise TypeError("媒体内容必须提供 path()")
-    built = await _build_media_segment(item, kind)
-    return _BuiltContent(
-        segments=(built.segment,) if built.segment is not None else (),
-        failures=(built.failure,) if built.failure is not None else (),
+    base_caps = resolve_capabilities()
+    caps = AdapterCapabilities(
+        supports_node=supports_node,
+        supports_onebot_ark=base_caps.supports_onebot_ark,
+        send_music_as_voice=base_caps.send_music_as_voice,
+        send_render_preview=base_caps.send_render_preview,
+        send_parse_result=True,
+        send_qq_music_card=base_caps.send_qq_music_card,
+        forward_threshold=forward_threshold,
+        max_file_size_bytes=base_caps.max_file_size_bytes,
+        max_video_duration_seconds=base_caps.max_video_duration_seconds,
+        max_audio_duration_seconds=base_caps.max_audio_duration_seconds,
+        skin_pack=base_caps.skin_pack,
     )
-
-
-def _validate_contents(contents: Sequence[ContentItem]) -> None:
-    for item in contents:
-        kind = item.kind()
-        if kind == "text":
-            if not isinstance(item, TextContentProtocol):
-                raise TypeError("文本内容必须提供 text()")
-            continue
-        if kind not in MEDIA_LABELS:
-            raise TypeError(f"不支持的内容类型：{kind}")
-        if not isinstance(item, MediaContentProtocol):
-            raise TypeError("媒体内容必须提供 path()")
-
-
-async def _build_segments(
-    contents: Sequence[ContentItem],
-) -> tuple[list[Message], list[str]]:
-    segments: list[Message] = []
-    failures: list[str] = []
-    for item in contents:
-        built = await _build_single_content(item)
-        segments.extend(built.segments)
-        failures.extend(built.failures)
-    return segments, failures
-
-
-@dataclass(frozen=True, slots=True)
-class _BuiltMediaSegment:
-    segment: Message | None = None
-    failure: str | None = None
-
-
-async def _build_media_segment(
-    item: MediaContentProtocol,
-    kind: MediaKind,
-) -> _BuiltMediaSegment:
-    # 单项媒体下载/校验失败属于发送降级边界，不能阻断后续内容。
-    try:
-        path = await item.path()
-        await _validate_media_limits(path, item.duration, kind)
-        if kind == "image":
-            return _BuiltMediaSegment(segment=await _build_image_segment(path))
-        file_name = item.name if isinstance(item, NamedMediaProtocol) and item.name else None
-        return _BuiltMediaSegment(segment=await _build_non_image_segment(path, kind, file_name))
-    except ResourceLimitException as exc:
-        error_text = sanitize_error_text(str(exc), hide_local_paths=True) or DEFAULT_USER_ERROR
-        logger.warning(f"[Parser·发送] {MEDIA_LABELS[kind]}超出限制，已跳过 | error_type={type(exc).__name__}")
-        return _BuiltMediaSegment(failure=f"跳过解析：{error_text}")
-    except (ParseException, httpx.HTTPError, OSError, TimeoutError, RuntimeError) as exc:
-        error_text = sanitize_error_text(str(exc), hide_local_paths=True)
-        if not error_text:
-            error_text = "下载超时" if isinstance(exc, TimeoutError) else DEFAULT_USER_ERROR
-        logger.warning(f"[Parser·发送] {MEDIA_LABELS[kind]}内容不可用 | error_type={type(exc).__name__}")
-        return _BuiltMediaSegment(failure=f"解析失败：{error_text}")
-
-
-async def _validate_media_limits(path: Path, duration: float, kind: MediaKind) -> None:
-    size = await _read_file_size(path)
-    max_bytes = max_file_size_bytes()
-    if size > max_bytes:
-        raise ResourceLimitException(f"文件大小超出限制（上限 {format_size_bytes(max_bytes)}）")
-    if kind not in {"video", "audio"}:
-        return
-    duration_key = "max_video_duration_minutes" if kind == "video" else "max_audio_duration_minutes"
-    limit = float(max(1, int(parser_config.get_config(duration_key).data)) * 60)
-    actual = duration if duration > 0 else 0.0
-    if actual <= 0:
-        probed = await probe_duration(path)
-        actual = probed if probed is not None and probed > 0 else 0.0
-    if actual <= 0:
-        return
-    if actual > limit:
-        raise ResourceLimitException(f"{MEDIA_LABELS[kind]}时长超出限制（上限 {format_duration_seconds(limit)}）")
-
-
-def _media_segment(path: Path, kind: MediaKind, file_name: str | None = None) -> Message:
-    if not path.is_file():
-        raise FileNotFoundError("媒体文件不可用")
-    file_uri = path.resolve().as_uri()
-    match kind:
-        case "image":
-            raise ValueError("图片消息段不在此函数中构建")
-        case "video":
-            return Message(type="video", data=file_uri)
-        case "audio":
-            if bool(parser_config.get_config("send_music_as_voice").data):
-                return Message(type="record", data=file_uri)
-            name = file_name or path.name
-            return Message(type="file", data=f"{name}|{file_uri}")
-        case "file":
-            name = file_name or path.name
-            return Message(type="file", data=f"{name}|{file_uri}")
-    raise ValueError("不支持的媒体类型")
-
-
-async def _send(bot: Bot, payload: Message | list[Message]) -> bool:
-    # 适配器发送降级边界：吞掉通道层故障并记录异常类型，避免中断任务收尾。
-    try:
-        _ = await bot.send(payload)
-    except Exception as exc:
-        logger.error(f"[Parser·发送] 消息发送失败 | error_type={type(exc).__name__}")
-        return False
-    return True
+    plan = DeliveryPlan(
+        stages=(
+            DeliveryStage(
+                name="content",
+                entries=entries_from_legacy_contents(contents),
+            ),
+        ),
+        summary=summary,
+    )
+    outcome = await execute_delivery_plan(bot, None, plan, capabilities=caps)
+    return outcome.sent
 
 
 async def send_result_for_event(
@@ -377,33 +139,11 @@ async def send_result_for_event(
     summary: ResultSummary | None = None,
 ) -> bool:
     """按单个事件使用 ParserUID 当前生效的配置发送。"""
+    caps = resolve_capabilities(ev)
     return await send_parse_result(
         bot,
         contents,
         summary=summary,
-        forward_threshold=max(0, int(parser_config.get_config("node_threshold").data)),
-        supports_node=str(sp_config.get_config("EnableForwardMessage").data) in {"允许", "合并为一条消息"},
+        forward_threshold=caps.forward_threshold,
+        supports_node=caps.supports_node,
     )
-
-
-def _single_line(value: str) -> str:
-    return " ".join(value.split())
-
-
-def _safe_source_url(value: str) -> str:
-    raw = value.strip()
-    if not raw:
-        return ""
-    try:
-        parsed = urlsplit(raw)
-        port = parsed.port
-    except ValueError:
-        return ""
-
-    host = parsed.hostname
-    if parsed.scheme not in ("http", "https") or not host:
-        return ""
-    netloc = f"[{host}]" if ":" in host else host
-    if port is not None:
-        netloc = f"{netloc}:{port}"
-    return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))

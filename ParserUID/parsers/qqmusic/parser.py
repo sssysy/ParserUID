@@ -13,15 +13,16 @@ from gsuid_core.logger import logger
 
 from .qmc import QmcError
 from .auth import load_credential, credential_from_config, refresh_saved_credential
-from ..base import BaseParser, handle
+from ..base import BaseParser, HandlerResult, handle
 from .lyric import fetch_lyric
 from .client import WEB_UA, QqAuthError, QqMusicClient
 from .models import QqTrack, QqSinger, QqCredential, QqInfoSection, QqSongDetailData
 from .decrypt import decrypt_qqmusic_file
 from .quality import ResolvedAudio, resolve_audio, normalize_quality
-from ...core.models import Platform, ContentItem, MusicCardInfo
-from ...render.models import Metric
+from ...core.models import Platform, MusicCardInfo
+from ...render.models import Metric, PreviewCard
 from ...core.exceptions import ParseException, DownloadException
+from ...delivery.models import DeliveryPlan
 
 _MEDIA_HEADERS = {"Referer": "https://y.qq.com/", "User-Agent": WEB_UA}
 _ENCRYPTED_SUFFIXES = frozenset({".mflac", ".mflac0", ".mgg", ".mgg1", ".mmp4"})
@@ -38,7 +39,7 @@ class QQMusicParser(BaseParser):
         "c.y.qq.com",
         r"https?://c\.y\.qq\.com/base/fcgi-bin/u\?[^\s]*__=[A-Za-z0-9]+",
     )
-    async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         return await self.parse_with_redirect(searched.group(0), headers=_MEDIA_HEADERS)
 
     @handle(
@@ -54,10 +55,10 @@ class QQMusicParser(BaseParser):
         r"https?://i2\.y\.qq\.com/n3/other/pages/playsong/index\.html\?[^\s#]*"
         r"(?:songmid|songid)=(?P<song_id>[A-Za-z0-9]+)",
     )
-    async def _parse_song(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_song(self, searched: re.Match[str]) -> DeliveryPlan:
         return await self._parse_song_id(searched.group("song_id"))
 
-    async def _parse_song_id(self, song_id: str) -> Sequence[ContentItem]:
+    async def _parse_song_id(self, song_id: str) -> DeliveryPlan:
         client = await self.get_client()
         credential = await self._credential(client)
         qqmusic = QqMusicClient(client)
@@ -78,27 +79,26 @@ class QQMusicParser(BaseParser):
             credential = refreshed
             audio = await resolve_audio(qqmusic, track, credential, preferred)
         lyric = await fetch_lyric(qqmusic, track, credential)
-        await self._send_song_card(detail, track, audio)
+        card = self._build_song_card(detail, track, audio)
 
         async def load_audio() -> Path:
             return await self._download_audio(track, audio)
 
-        contents: list[ContentItem] = [
-            self.create_audio_content(
-                loader=load_audio,
-                duration=max(0.0, float(track.interval)),
-                music_card=MusicCardInfo(
-                    audio_url=audio.url,
-                    source_url=f"https://y.qq.com/n/ryqq/songDetail/{track.mid}",
-                    title=track.title or track.name or "未知歌曲",
-                    artist=" / ".join(singer.name for singer in track.singer if singer.name) or "未知歌手",
-                    cover_url=_album_cover(track) or "",
-                ),
-            )
-        ]
-        if lyric:
-            contents.append(self.create_lyric_content(lyric))
-        return self.result(contents)
+        audio_content = self.create_audio_content(
+            loader=load_audio,
+            duration=max(0.0, float(track.interval)),
+        )
+        music_card = MusicCardInfo(
+            audio_url=audio.url,
+            source_url=f"https://y.qq.com/n/ryqq/songDetail/{track.mid}",
+            title=track.title or track.name or "未知歌曲",
+            artist=" / ".join(singer.name for singer in track.singer if singer.name) or "未知歌手",
+            cover_url=_album_cover(track) or "",
+        )
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(audio_content, music_card=music_card, lyric=lyric),
+        )
 
     async def _credential(self, client: httpx.AsyncClient) -> QqCredential | None:
         configured = self.get_config_value("cookie").strip()
@@ -117,12 +117,12 @@ class QQMusicParser(BaseParser):
     def _manual_cookie_active(self) -> bool:
         return bool(self.get_config_value("cookie").strip())
 
-    async def _send_song_card(
+    def _build_song_card(
         self,
         detail: QqSongDetailData,
         track: QqTrack,
         audio: ResolvedAudio,
-    ) -> None:
+    ) -> PreviewCard:
         title = track.title or track.name or "未知歌曲"
         author_name = " / ".join(singer.name for singer in track.singer if singer.name) or "未知歌手"
         avatar_url = _singer_avatar(track.singer)
@@ -151,7 +151,7 @@ class QQMusicParser(BaseParser):
         if release_date:
             metrics = (*metrics, Metric("发行", release_date))
 
-        await self.send_info(
+        return self.build_card(
             title=title,
             card_type="common",
             author=self.create_author(author_name, avatar_url),

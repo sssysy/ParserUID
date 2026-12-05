@@ -6,20 +6,18 @@ import re
 from typing import ClassVar
 from pathlib import Path
 from urllib.parse import urlparse
-from collections.abc import Sequence
 
 import httpx
 
 from .page import parse_repo_html, parse_thread_html, parse_release_html
 from ..base import BaseParser, handle
 from .models import GitHubCardPayload
-from ...core.models import Platform, ContentItem
-from ...render.models import CustomTemplateAsset, CustomTemplatePayload
+from ...core.models import Platform
+from ...render.models import CardAsset, PreviewCard, RenderProfile
 from ...core.exceptions import ParseException, DownloadException
+from ...delivery.models import DeliveryPlan
 
 MAX_HTML_BYTES = 8 * 1024 * 1024
-CARD_TEMPLATE_DIR = Path(__file__).resolve().parent
-CARD_TEMPLATE_NAME = "card.html"
 DEFAULT_HEADERS: dict[str, str] = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -125,30 +123,26 @@ class GitHubParser(BaseParser):
                 continue
         return None
 
-    async def _send_github_card(self, payload: GitHubCardPayload) -> None:
+    async def _build_github_card(self, payload: GitHubCardPayload) -> PreviewCard:
         cover_path = await self._download_og_cover(payload.official_og_url, payload.page_og_url)
-        assets: list[CustomTemplateAsset] = []
+        assets: list[CardAsset] = []
         if cover_path is not None:
-            assets.append(CustomTemplateAsset(key=payload.view.og_key, path=cover_path, width=1000))
+            assets.append(CardAsset(key=payload.view.og_key, path=cover_path, width=1000))
         assets.extend(payload.assets)
 
-        custom_template = CustomTemplatePayload(
-            template_dir=CARD_TEMPLATE_DIR,
-            template_name=CARD_TEMPLATE_NAME,
-            data=payload.view,
-            assets=tuple(assets),
-            fade_bottom=payload.fade_bottom,
-        )
-        await self.send_info(
+        return self.build_card(
             title=payload.view.section_title,
             text=payload.text_summary,
             url=payload.source_url,
             cover=cover_path,
-            custom_template=custom_template,
+            view=payload.view_name,
+            view_data=payload.view,
+            view_assets=tuple(assets),
+            render_profile=RenderProfile(fade_bottom=payload.fade_bottom),
         )
 
     @handle("github.com", GITHUB_URL_PATTERN)
-    async def parse_github(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def parse_github(self, searched: re.Match[str]) -> DeliveryPlan:
         """解析 GitHub 仓库主页、Issue、Pull Request 与 Release。"""
         owner = searched.group("owner")
         repo = searched.group("repo")
@@ -201,5 +195,5 @@ class GitHubParser(BaseParser):
                 readme_max_chars=self.config.get_int("readme_max_chars", 1800),
             )
 
-        await self._send_github_card(payload)
-        return self.result([])
+        card = await self._build_github_card(payload)
+        return self.card_only(card)

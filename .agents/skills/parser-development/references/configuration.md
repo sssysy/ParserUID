@@ -73,7 +73,7 @@ cookie = self.get_config_value("cookie").strip()
 proxy = self.proxy  # use_proxy 为 True 时返回全局 proxy_url()，否则返回 None
 ```
 
-- 不建议用动态属性 `self.mycfg.<field>`（其 `__getattr__` 返回联合类型 `ParserFieldValue`，不利于类型收窄）。
+- 已移除旧别名 `self.mycfg` / `self.cfg`；不要依赖动态属性 `self.config.<field>`（其 `__getattr__` 返回联合类型 `ParserFieldValue`，不利于类型收窄），统一使用 `self.config.get_*()` 或 `self.get_config_value()`。
 - 不得读取未在 `config.json` 声明的字段；`select` 字段只接受严格枚举值，不私自增加别名或兼容分支。
 
 ## 新增字段步骤
@@ -83,4 +83,4 @@ proxy = self.proxy  # use_proxy 为 True 时返回全局 proxy_url()，否则返
 3. 确认旧用户配置缺失该字段时能正确回退到默认值。
 4. 校验 `config.json` 为合法 JSON。
 
-不得把单平台字段写进插件全局 `ParserUID/config.py`。Web 控制台页面与 API 约束见 `parser-architecture/references/registry-and-config.md`。
+不得把单平台字段写进插件全局 `ParserUID/core/config.py`。Web 控制台页面与 API 约束见 `parser-architecture/references/registry-and-config.md`。

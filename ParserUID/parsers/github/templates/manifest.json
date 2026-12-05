@@ -1,0 +1,28 @@
+{
+  "templates": {
+    "default": "repo.html",
+    "repo": "repo.html",
+    "thread": "thread.html",
+    "release": "release.html"
+  },
+  "profiles": {
+    "repo.html": {
+      "layout_width": 620,
+      "output_width": 1000,
+      "theme": "light",
+      "background_color": "#ffffff"
+    },
+    "thread.html": {
+      "layout_width": 620,
+      "output_width": 1000,
+      "theme": "light",
+      "background_color": "#ffffff"
+    },
+    "release.html": {
+      "layout_width": 620,
+      "output_width": 1000,
+      "theme": "light",
+      "background_color": "#ffffff"
+    }
+  }
+}

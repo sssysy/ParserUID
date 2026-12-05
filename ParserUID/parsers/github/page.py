@@ -27,7 +27,7 @@ from .models import (
     GitHubTimelineComment,
     GitHubEmbeddedEnvelope,
 )
-from ...render.models import CustomTemplateAsset
+from ...render.models import CardAsset
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 COLOR_LABEL_RE = re.compile(r"--label-r:\s*(\d+);\s*--label-g:\s*(\d+);\s*--label-b:\s*(\d+)")
@@ -58,7 +58,7 @@ class _AssetCollector:
     """收集并去重模板需要预下载的远程图片资产。"""
 
     def __init__(self) -> None:
-        self._by_key: dict[str, CustomTemplateAsset] = {}
+        self._by_key: dict[str, CardAsset] = {}
 
     def register_avatar(self, url: str | None) -> str:
         if not url or not _is_trusted_image_url(url):
@@ -66,17 +66,17 @@ class _AssetCollector:
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
         key = f"avatar_{digest}"
         if key not in self._by_key:
-            self._by_key[key] = CustomTemplateAsset(key=key, url=url, circle_size=84)
+            self._by_key[key] = CardAsset(key=key, url=url, circle_size=84)
         return key
 
     def register_image(self, url: str) -> str:
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
         key = f"img_{digest}"
         if key not in self._by_key:
-            self._by_key[key] = CustomTemplateAsset(key=key, url=url, max_width=880, max_height=1600)
+            self._by_key[key] = CardAsset(key=key, url=url, max_width=880, max_height=1600)
         return key
 
-    def assets(self) -> tuple[CustomTemplateAsset, ...]:
+    def assets(self) -> tuple[CardAsset, ...]:
         return tuple(self._by_key.values())
 
 
@@ -415,6 +415,7 @@ def parse_repo_html(
         page_og_url=page_og,
         view=view,
         assets=(),
+        view_name="repo",
         fade_bottom=truncated,
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
@@ -639,6 +640,7 @@ def _try_parse_react_issue(
         page_og_url=page_og,
         view=view,
         assets=collector.assets(),
+        view_name="thread",
         fade_bottom=bool(cap > 0 and len(timeline) > cap),
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
@@ -915,6 +917,7 @@ def parse_thread_html(
         page_og_url=page_og,
         view=view,
         assets=collector.assets(),
+        view_name="thread",
         fade_bottom=bool(cap > 0 and len(timeline) > cap),
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
@@ -1005,6 +1008,7 @@ def parse_release_html(
         page_og_url=page_og,
         view=view,
         assets=(),
+        view_name="release",
         fade_bottom=truncated,
         author_name=owner,
         text_summary=_extract_meta_desc(soup),

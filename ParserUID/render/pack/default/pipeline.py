@@ -7,7 +7,19 @@ from pathlib import Path
 
 from gsuid_core.pool import to_thread
 
-from ...models import Author, Metric, Comment, TextBlock, PreviewCard
+from ...models import (
+    Author,
+    Metric,
+    Comment,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    TableBlock,
+    PreviewCard,
+    BadgeRowBlock,
+    KeyValueBlock,
+)
 from ...helpers import (
     IconName,
     circle,
@@ -24,12 +36,20 @@ from ...helpers import (
 from ...registry import DEFAULT_METRIC_COLOR
 from ...template_data import (
     TemplateCard,
+    TemplateCode,
     TemplateText,
+    TemplateBadge,
+    TemplateBlock,
     TemplateImage,
+    TemplateQuote,
     TemplateReply,
+    TemplateTable,
     TemplateMetric,
     TemplateComment,
+    TemplateBadgeRow,
+    TemplateKeyValue,
     TemplateImageGroup,
+    TemplateKeyValueItem,
 )
 
 VIDEO_WIDTH: Final = 1000
@@ -167,8 +187,8 @@ def _image_group(images: list[TemplateImage]) -> TemplateImageGroup:
     )
 
 
-def _blocks(card: PreviewCard) -> tuple[TemplateText | TemplateImageGroup, ...]:
-    result: list[TemplateText | TemplateImageGroup] = []
+def _blocks(card: PreviewCard) -> tuple[TemplateBlock, ...]:
+    result: list[TemplateBlock] = []
     pending: list[TemplateImage] = []
 
     def flush() -> None:
@@ -181,20 +201,64 @@ def _blocks(card: PreviewCard) -> tuple[TemplateText | TemplateImageGroup, ...]:
             flush()
             result.append(TemplateText(block.text))
             continue
-        local = _read_local_image(block.path)
-        if local is None:
+        if isinstance(block, KeyValueBlock):
+            flush()
+            if block.entries:
+                result.append(
+                    TemplateKeyValue(
+                        entries=tuple(
+                            TemplateKeyValueItem(label=item.label, value=item.value, wide=item.wide)
+                            for item in block.entries
+                        ),
+                        title=block.title,
+                    )
+                )
             continue
-        content_image = _content_image(local)
-        if content_image is None:
+        if isinstance(block, BadgeRowBlock):
+            flush()
+            if block.badges:
+                result.append(
+                    TemplateBadgeRow(
+                        badges=tuple(TemplateBadge(text=badge.text, tone=badge.tone) for badge in block.badges),
+                    )
+                )
             continue
-        pending.append(
-            TemplateImage(
-                uri=content_image.uri,
-                width=content_image.width,
-                height=content_image.height,
-                caption=block.caption,
+        if isinstance(block, CodeBlock):
+            flush()
+            if block.code:
+                result.append(TemplateCode(code=block.code, language=block.language))
+            continue
+        if isinstance(block, QuoteBlock):
+            flush()
+            if block.text or block.label:
+                result.append(TemplateQuote(text=block.text, label=block.label, tone=block.tone))
+            continue
+        if isinstance(block, TableBlock):
+            flush()
+            if block.headers or block.rows:
+                result.append(
+                    TemplateTable(
+                        headers=block.headers,
+                        rows=block.rows,
+                        truncated_rows=block.truncated_rows,
+                    )
+                )
+            continue
+        if isinstance(block, ImageBlock):
+            local = _read_local_image(block.path)
+            if local is None:
+                continue
+            content_image = _content_image(local)
+            if content_image is None:
+                continue
+            pending.append(
+                TemplateImage(
+                    uri=content_image.uri,
+                    width=content_image.width,
+                    height=content_image.height,
+                    caption=block.caption,
+                )
             )
-        )
     flush()
     return tuple(result)
 

@@ -107,6 +107,47 @@
     {% for block in blocks %}
         {% if block.kind == "text" %}
             <div class="block-text">{{ block.text }}</div>
+        {% elif block.kind == "badges" %}
+            <div class="badge-row">
+                {% for badge in block.badges %}
+                    <span class="badge {% if badge.tone != 'neutral' %}badge-{{ badge.tone }}{% endif %}">{{ badge.text }}</span>
+                {% endfor %}
+            </div>
+        {% elif block.kind == "key_value" %}
+            <div class="kv-card">
+                {% if block.title %}<div class="kv-title">{{ block.title }}</div>{% endif %}
+                <div class="kv-grid">
+                    {% for item in block.entries %}
+                        <div class="kv-item {% if item.wide %}kv-item-wide{% endif %}">
+                            <div class="kv-label">{{ item.label }}</div>
+                            <div class="kv-value">{{ item.value }}</div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+        {% elif block.kind == "code" %}
+            <div class="code-block">{{ block.code }}</div>
+        {% elif block.kind == "quote" %}
+            <div class="quote-block {% if block.tone != 'neutral' %}quote-{{ block.tone }}{% endif %}">
+                {% if block.label %}<div class="quote-label">{{ block.label }}</div>{% endif %}
+                <div class="quote-text">{{ block.text }}</div>
+            </div>
+        {% elif block.kind == "table" %}
+            <div class="table-wrap">
+                <table class="data-table">
+                    {% if block.headers %}
+                        <thead><tr>{% for h in block.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+                    {% endif %}
+                    <tbody>
+                        {% for row in block.rows %}
+                            <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% if block.truncated_rows > 0 %}
+                    <div class="table-more">… 其余 {{ block.truncated_rows }} 行已省略</div>
+                {% endif %}
+            </div>
         {% else %}
             {{ render_image_group(block) }}
         {% endif %}

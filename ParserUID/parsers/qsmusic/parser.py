@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 from pathlib import Path
-from collections.abc import Sequence
 
 import httpx
 
@@ -17,8 +16,9 @@ from .share import (
     artist_avatar_url,
     decode_share_html,
 )
-from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.models import Platform, MusicCardInfo
 from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan
 
 MOBILE_UA = (
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -35,7 +35,7 @@ class QSMusicParser(BaseParser):
         "qishui.douyin.com",
         r"https?://qishui\.douyin\.com/s/[A-Za-z0-9]+/?",
     )
-    async def _parse_share(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_share(self, searched: re.Match[str]) -> DeliveryPlan:
         share_url = searched.group(0)
         html = await self._fetch_share_page(share_url)
         track = decode_share_html(html)
@@ -60,13 +60,13 @@ class QSMusicParser(BaseParser):
         audio = self.create_audio_content(
             loader=load_audio,
             duration=duration,
-            music_card=MusicCardInfo(
-                audio_url=track.url,
-                source_url=share_url,
-                title=title,
-                artist=artist,
-                cover_url=cover or "",
-            ),
+        )
+        music_card = MusicCardInfo(
+            audio_url=track.url,
+            source_url=share_url,
+            title=title,
+            artist=artist,
+            cover_url=cover or "",
         )
         author = self.create_author(
             artist,
@@ -77,7 +77,7 @@ class QSMusicParser(BaseParser):
             info_parts.append(f"专辑: {album}")
         extra_info = " | ".join(info_parts)
 
-        await self.send_info(
+        card = self.build_card(
             title=title,
             card_type="common",
             author=author,
@@ -85,11 +85,10 @@ class QSMusicParser(BaseParser):
             cover_url=cover,
             extra_info=extra_info,
         )
-
-        items: list[ContentItem] = [audio]
-        if lyric:
-            items.append(self.create_lyric_content(lyric))
-        return self.result(items)
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(audio, music_card=music_card, lyric=lyric),
+        )
 
     async def _fetch_share_page(self, url: str) -> str:
         client = await self.get_client()

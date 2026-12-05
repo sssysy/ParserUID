@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import inspect
 from types import FunctionType
-from typing import Literal, ClassVar
+from typing import ClassVar, TypeAlias
 from pathlib import Path
 from contextvars import ContextVar
 from collections.abc import Mapping, Callable, Sequence, Awaitable, Coroutine
@@ -28,6 +29,7 @@ from ..core.models import (
     LyricContent,
     VideoContent,
     MusicCardInfo,
+    ResultSummary,
     DynamicContent,
     LivePhotoContent,
 )
@@ -36,23 +38,37 @@ from ..render.models import (
     Author,
     Metric,
     Comment,
+    CardAsset,
     CardBlock,
+    Renderable,
     PreviewCard,
-    CustomTemplatePayload,
+    RenderProfile,
 )
 from ..core.exceptions import ParseException, RedirectException
+from ..delivery.models import (
+    DeliveryPlan,
+    DeliveryEntry,
+    DeliveryStage,
+    RenderCardItem,
+    MediaOrTextItem,
+    AlternativeGroup,
+    NativeMusicCardItem,
+    entries_from_legacy_contents,
+)
 from ..delivery.sender import send_proxy_context
 from ..media.downloader import Downloader, download_image
 from ..integrations.ai_models import AiToolSpec
 
 DescriptionSink = Callable[[PreviewCard], Awaitable[None]]
-HandlerFunc = Callable[[re.Match[str]], Coroutine[object, object, Sequence[ContentItem]]]
+HandlerResult: TypeAlias = DeliveryPlan | Sequence[ContentItem]
+HandlerFunc = Callable[[re.Match[str]], Coroutine[object, object, HandlerResult]]
 AvatarLoader = Callable[[str], Awaitable[Path]]
 
 _CURRENT_DESC_SINK: ContextVar[tuple[DescriptionSink | None, str | None]] = ContextVar(
     "parser_uid_desc_sink",
     default=(None, None),
 )
+_COLLECTING_PLAN: ContextVar[bool] = ContextVar("parser_uid_collecting_plan", default=False)
 _HANDLER_SPECS_ATTR = "_parser_handler_specs"
 
 
@@ -96,6 +112,8 @@ class BaseParser:
         self._curl_client_impersonate: str | None = None
         self._handlers: dict[str, tuple[re.Pattern[str], HandlerFunc]] = {}
         self._logo_path: Path | None = None
+        self._templates_dir: Path | None = None
+        self._templates_dir_initialized = False
         self._collect_handlers()
 
     @property
@@ -106,6 +124,25 @@ class BaseParser:
     def set_logo_path(self, path: Path | None) -> None:
         """由注册表注入经校验的包内 logo 路径。"""
         self._logo_path = path
+
+    @property
+    def templates_dir(self) -> Path | None:
+        """返回解析器包根目录中的 templates/；未注入时仅在包目录内懒探测一次。"""
+        if not self._templates_dir_initialized:
+            self._templates_dir_initialized = True
+            try:
+                module_file = inspect.getfile(type(self))
+                candidate = Path(module_file).resolve().parent / "templates"
+                if candidate.is_dir():
+                    self._templates_dir = candidate
+            except (TypeError, OSError):
+                self._templates_dir = None
+        return self._templates_dir
+
+    def set_templates_dir(self, path: Path | None) -> None:
+        """由注册表注入经校验的包内 templates/ 目录。"""
+        self._templates_dir = path
+        self._templates_dir_initialized = True
 
     def build_ai_tools(self) -> Sequence[AiToolSpec]:
         """声明本解析器提供给 AI 的工具；注册由插件统一完成。"""
@@ -257,7 +294,7 @@ class BaseParser:
         url: str,
         *,
         headers: dict[str, str] | None = None,
-    ) -> Sequence[ContentItem]:
+    ) -> HandlerResult:
         """自动先追踪重定向再匹配解析。"""
         final_url = await self.get_final_url(url, headers=headers)
         for keyword, (pattern, handler) in self._handlers.items():
@@ -271,34 +308,32 @@ class BaseParser:
         """复用插件统一缓存下载图片。"""
         return await download_image(url, proxy=self.proxy)
 
-    async def send_info(
+    def build_card(
         self,
         *,
         title: str,
-        card_type: Literal["common", "video"] = "common",
+        card_type: str = "common",
         author: Author | None = None,
         text: str = "",
         url: str | None = None,
         cover: Path | None = None,
         cover_url: str | None = None,
-        cover_headers: dict[str, str] | None = None,
+        cover_headers: Mapping[str, str] | None = None,
         blocks: tuple[CardBlock, ...] = (),
         metrics: tuple[Metric, ...] = (),
         comments: tuple[Comment, ...] = (),
         extra_info: str | None = None,
-        timestamp: int | None = None,
+        timestamp: int | str | None = None,
         repost: PreviewCard | None = None,
         video_duration: str | None = None,
         video_quality: str | None = None,
-        custom_template: CustomTemplatePayload | None = None,
-    ) -> None:
-        """统一入口：构造预览卡片并通过调度上下文的 sink 发送。"""
-        if not bool(parser_config.get_config("send_render_preview").data):
-            return
-        sink, proxy = _CURRENT_DESC_SINK.get()
-        if sink is None:
-            return
-        card = PreviewCard(
+        view: str | None = None,
+        view_data: object | None = None,
+        view_assets: tuple[CardAsset, ...] = (),
+        render_profile: RenderProfile | None = None,
+    ) -> PreviewCard:
+        """构建带平台身份与随包模板目录的预览卡片数据对象。"""
+        return PreviewCard(
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
@@ -309,7 +344,7 @@ class BaseParser:
             timestamp=str(timestamp) if timestamp is not None else None,
             cover_path=cover,
             cover_url=cover_url,
-            cover_headers=cover_headers or {},
+            cover_headers=dict(cover_headers) if cover_headers else {},
             blocks=blocks,
             metrics=metrics,
             comments=comments,
@@ -318,8 +353,69 @@ class BaseParser:
             video_duration=video_duration,
             video_quality=video_quality,
             card_type=card_type,
-            custom_template=custom_template,
+            view=view,
+            view_data=view_data,
+            view_assets=view_assets,
+            template_dir=self.templates_dir,
+            render_profile=render_profile,
         )
+
+    async def send_info(
+        self,
+        *,
+        title: str,
+        card_type: str = "common",
+        author: Author | None = None,
+        text: str = "",
+        url: str | None = None,
+        cover: Path | None = None,
+        cover_url: str | None = None,
+        cover_headers: dict[str, str] | None = None,
+        blocks: tuple[CardBlock, ...] = (),
+        metrics: tuple[Metric, ...] = (),
+        comments: tuple[Comment, ...] = (),
+        extra_info: str | None = None,
+        timestamp: int | str | None = None,
+        repost: PreviewCard | None = None,
+        video_duration: str | None = None,
+        video_quality: str | None = None,
+        view: str | None = None,
+        view_data: object | None = None,
+        view_assets: tuple[CardAsset, ...] = (),
+        render_profile: RenderProfile | None = None,
+    ) -> None:
+        """统一入口：构造预览卡片并通过调度上下文的 sink 发送。"""
+        collecting = _COLLECTING_PLAN.get()
+        if not collecting and not bool(parser_config.get_config("send_render_preview").data):
+            return
+        sink, proxy = _CURRENT_DESC_SINK.get()
+        if sink is None:
+            return
+        card = self.build_card(
+            title=title,
+            card_type=card_type,
+            author=author,
+            text=text,
+            url=url,
+            cover=cover,
+            cover_url=cover_url,
+            cover_headers=cover_headers,
+            blocks=blocks,
+            metrics=metrics,
+            comments=comments,
+            extra_info=extra_info,
+            timestamp=timestamp,
+            repost=repost,
+            video_duration=video_duration,
+            video_quality=video_quality,
+            view=view,
+            view_data=view_data,
+            view_assets=view_assets,
+            render_profile=render_profile,
+        )
+        if collecting:
+            await sink(card)
+            return
         token = _CURRENT_DESC_SINK.set((sink, proxy))
         send_variable = send_proxy_context()
         send_token = send_variable.set(proxy)
@@ -331,9 +427,102 @@ class BaseParser:
 
     def result(self, contents: Sequence[ContentItem]) -> list[ContentItem]:
         """按顺序返回最终内容队列。"""
-        if not bool(parser_config.get_config("send_parse_result").data):
+        if not _COLLECTING_PLAN.get() and not bool(parser_config.get_config("send_parse_result").data):
             return []
         return list(contents)
+
+    def plan(
+        self,
+        *,
+        card: Renderable | None = None,
+        cards: Sequence[Renderable] = (),
+        items: Sequence[ContentItem | DeliveryEntry] = (),
+        stages: Sequence[DeliveryStage] = (),
+        summary: ResultSummary | None = None,
+    ) -> DeliveryPlan:
+        """构建声明式投递计划，自动绑定当前解析器代理。"""
+        if stages:
+            return DeliveryPlan(
+                stages=tuple(stages),
+                summary=summary,
+                proxy=self.proxy,
+            )
+
+        built_stages: list[DeliveryStage] = []
+        all_cards: list[Renderable] = []
+        if card is not None:
+            all_cards.append(card)
+        all_cards.extend(cards)
+        if all_cards:
+            built_stages.append(
+                DeliveryStage(
+                    name="preview",
+                    entries=tuple(RenderCardItem(card=item) for item in all_cards),
+                    required_config_flag="send_render_preview",
+                )
+            )
+
+        if items:
+            normalized_entries: list[DeliveryEntry] = []
+            pending_legacy: list[ContentItem] = []
+
+            def flush_legacy() -> None:
+                if pending_legacy:
+                    normalized_entries.extend(entries_from_legacy_contents(pending_legacy))
+                    pending_legacy.clear()
+
+            for item in items:
+                if isinstance(item, RenderCardItem | MediaOrTextItem | NativeMusicCardItem | AlternativeGroup):
+                    flush_legacy()
+                    normalized_entries.append(item)
+                else:
+                    pending_legacy.append(item)
+            flush_legacy()
+            if normalized_entries:
+                built_stages.append(
+                    DeliveryStage(
+                        name="content",
+                        entries=tuple(normalized_entries),
+                        required_config_flag="send_parse_result",
+                    )
+                )
+
+        return DeliveryPlan(
+            stages=tuple(built_stages),
+            summary=summary,
+            proxy=self.proxy,
+        )
+
+    def card_only(
+        self,
+        card: Renderable,
+        *,
+        summary: ResultSummary | None = None,
+    ) -> DeliveryPlan:
+        """快捷构造仅包含单张预览卡片的投递计划。"""
+        return self.plan(card=card, summary=summary)
+
+    def build_music_entries(
+        self,
+        audio: AudioContent,
+        *,
+        music_card: MusicCardInfo | None = None,
+        lyric: str = "",
+    ) -> tuple[DeliveryEntry, ...]:
+        """构建标准音乐投递项：可选原生音乐卡片 + 音频 + 条件跳过歌词。"""
+        entries: list[DeliveryEntry] = []
+        if music_card is not None:
+            entries.append(NativeMusicCardItem(info=music_card))
+        entries.append(MediaOrTextItem(content=audio))
+        if lyric:
+            entries.append(
+                MediaOrTextItem(
+                    content=self.create_lyric_content(lyric),
+                    tags=frozenset({"lyric"}),
+                    skip_if_delivered=("music_card",),
+                )
+            )
+        return tuple(entries)
 
     def create_text_content(self, text: str) -> TextContent:
         return TextContent(text)
@@ -503,6 +692,47 @@ class BaseParser:
             metrics=metrics,
         )
 
+    async def parse_plan(
+        self,
+        keyword: str,
+        searched: re.Match[str],
+    ) -> DeliveryPlan:
+        """无副作用解析入口：统一返回声明式 DeliveryPlan。"""
+        if keyword not in self._handlers:
+            raise ParseException(f"未注册的关键词：{keyword}")
+        _, handler = self._handlers[keyword]
+        collected_cards: list[PreviewCard] = []
+
+        async def collect_card(card: PreviewCard) -> None:
+            collected_cards.append(card)
+
+        sink_token = _CURRENT_DESC_SINK.set((collect_card, self.proxy))
+        collect_token = _COLLECTING_PLAN.set(True)
+        try:
+            raw = await handler(searched)
+        finally:
+            _COLLECTING_PLAN.reset(collect_token)
+            _CURRENT_DESC_SINK.reset(sink_token)
+
+        if isinstance(raw, DeliveryPlan):
+            stages = list(raw.stages)
+            if collected_cards:
+                stages.insert(
+                    0,
+                    DeliveryStage(
+                        name="preview",
+                        entries=tuple(RenderCardItem(card=item) for item in collected_cards),
+                        required_config_flag="send_render_preview",
+                    ),
+                )
+            return DeliveryPlan(
+                stages=tuple(stages),
+                summary=raw.summary,
+                proxy=raw.proxy if raw.proxy is not None else self.proxy,
+            )
+
+        return self.plan(cards=collected_cards, items=raw)
+
     async def parse(
         self,
         keyword: str,
@@ -510,15 +740,43 @@ class BaseParser:
         *,
         desc_sink: DescriptionSink | None = None,
     ) -> Sequence[ContentItem]:
-        """入口调度函数，绑定 sink 并调用具体的 @handle 处理器。"""
+        """兼容入口：绑定 sink 调用处理器，并自动展平 DeliveryPlan 结果。"""
         if keyword not in self._handlers:
             raise ParseException(f"未注册的关键词：{keyword}")
         _, handler = self._handlers[keyword]
         token = _CURRENT_DESC_SINK.set((desc_sink, self.proxy))
         try:
-            return await handler(searched)
+            raw = await handler(searched)
         finally:
             _CURRENT_DESC_SINK.reset(token)
+
+        if not isinstance(raw, DeliveryPlan):
+            return raw
+
+        contents: list[ContentItem] = []
+        send_preview = bool(parser_config.get_config("send_render_preview").data)
+        send_result = bool(parser_config.get_config("send_parse_result").data)
+        for stage in raw.stages:
+            if stage.required_config_flag == "send_render_preview" and not send_preview:
+                continue
+            if stage.required_config_flag == "send_parse_result" and not send_result:
+                continue
+            for entry in stage.entries:
+                if isinstance(entry, RenderCardItem):
+                    if desc_sink is not None and isinstance(entry.card, PreviewCard):
+                        send_variable = send_proxy_context()
+                        send_token = send_variable.set(raw.proxy if raw.proxy is not None else self.proxy)
+                        try:
+                            await desc_sink(entry.card)
+                        finally:
+                            send_variable.reset(send_token)
+                elif isinstance(entry, MediaOrTextItem):
+                    contents.append(entry.content)
+                elif isinstance(entry, AlternativeGroup):
+                    for candidate in entry.candidates:
+                        if isinstance(candidate, MediaOrTextItem):
+                            contents.append(candidate.content)
+        return contents
 
     async def close(self) -> None:
         """释放网络会话等长生命周期资源。"""

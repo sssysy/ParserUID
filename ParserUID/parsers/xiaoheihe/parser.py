@@ -17,7 +17,9 @@ from .content import PostContent, build_post_content
 from .request import XiaoheiheClient
 from ...core.models import Platform, ContentItem, TextContent
 from ...render.blocks import build_card_blocks, build_image_blocks
+from ...render.models import CardBlock, TextBlock, BadgeRowBlock, KeyValueBlock
 from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan
 
 
 class XiaoheiheParser(BaseParser):
@@ -93,7 +95,7 @@ class XiaoheiheParser(BaseParser):
         "api.xiaoheihe.cn/game/share_game_detail",
         r"api\.xiaoheihe\.cn/game/share_game_detail\?[A-Za-z0-9._%&+=/#@?;-]*appid=(?P<appid>[0-9a-z]+)[A-Za-z0-9._%&+=/#@?;-]*game_type=(?P<game_type>[a-z]+)",
     )
-    async def _parse_game(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_game(self, searched: re.Match[str]) -> DeliveryPlan:
         self._sync_client_proxy()
         groups = searched.groupdict()
         appid = (groups.get("appid") or "").strip()
@@ -188,7 +190,7 @@ class XiaoheiheParser(BaseParser):
         )
         return self.result(contents)
 
-    async def _finish_game(self, content: GameContent, url: str) -> Sequence[ContentItem]:
+    async def _finish_game(self, content: GameContent, url: str) -> DeliveryPlan:
         show_text = bool(self.get_config_value("show_body_text", "true").lower() == "true")
         contents: list[ContentItem] = []
         contents.extend(self.create_image_contents(content.image_urls, headers=self.headers, proxy=self.proxy))
@@ -201,17 +203,27 @@ class XiaoheiheParser(BaseParser):
             info.append(f"游戏图片 {len(content.image_urls)} 张")
         if content.video_urls:
             info.append(f"游戏视频 {len(content.video_urls)} 条")
-        await self.send_info(
+
+        blocks: list[CardBlock] = []
+        if content.badges:
+            blocks.append(BadgeRowBlock(badges=content.badges))
+        if content.specs:
+            blocks.append(KeyValueBlock(entries=content.specs, title="游戏参数"))
+        if content.about:
+            blocks.append(TextBlock(content.about))
+        blocks.extend(build_image_blocks(content.image_urls, limit=self.card_image_limit))
+
+        card = self.build_card(
             title=content.title,
             card_type="common",
             author=None,
             cover_url=next(iter(content.image_urls), None),
-            text="" if show_text else (content.description or ""),
+            text="" if blocks else (content.description or ""),
             url=url,
             extra_info=" · ".join(info) if info else None,
-            blocks=build_image_blocks(content.image_urls, limit=self.card_image_limit),
+            blocks=tuple(blocks),
         )
-        return self.result(contents)
+        return self.plan(card=card, items=contents)
 
     def _video_content(self, url: str) -> ContentItem:
         path = (urlparse(url).path or "").lower()

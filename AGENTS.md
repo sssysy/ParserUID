@@ -15,20 +15,18 @@ ParserUID/                      # 插件根目录
 ├── .agents/skills/             # 按需加载的专题开发 Skill
 ├── docs/output/                # 临时测试、截图与调试产物（已 gitignore）
 └── ParserUID/                  # 插件源码包
-    ├── __init__.py             # Plugins(...) 声明与模块挂载
+    ├── __init__.py             # Plugins(...) 声明与顶层模块挂载
     ├── __full__.py / version.py
-    ├── parser.py / sender.py   # 自动解析入口、调度与统一发送层
-    ├── config.py / cache.py    # 全局配置、皮肤设置与缓存清理
-    ├── webconsole.py / web/    # Web 控制台页面注册、API 与前端静态资源
-    ├── access_commands.py      # 群聊/私聊黑白名单命令
-    ├── ai_runtime.py           # 解析器 AI 工具注册编排
-    ├── register.py / extra_info.py / help/  # 备份提示、状态监控与帮助系统
-    ├── parsers/                # BaseParser、单解析器配置及内置平台包
-    ├── render/                 # 卡片渲染运行时、皮肤注册表与内置皮肤 pack/
-    └── utils/                  # 公共模型、注册快照、下载、FFmpeg、异常与外部集成
+    ├── core/                   # 集中路径、全局配置、数据模型、链接提取、注册快照与自动解析运行时
+    ├── delivery/               # 声明式投递计划、能力画像、分阶段管线、兼容发送门面、OneBotUID 与 QQ 音乐签名
+    ├── media/                  # 流式下载器、FFmpeg 工具链、PDF 合成与缓存清理
+    ├── render/                 # 卡片/直出图模型、富语义正文块、5 级模板路由运行时、皮肤/随包模板校验与 pack/
+    ├── integrations/           # 黑白名单命令、AI 拦截与工具编排、备份/状态挂载与 Web 控制台 API
+    ├── help/ / web/            # 帮助图聚合与 Web 控制台前端静态资源
+    └── parsers/                # BaseParser、单解析器配置及内置平台包
 ```
 
-运行期数据统一存放在 `data/ParserUID/`（含 `config.json`、`render_settings.json`、`parser_config/`、`addons/{parsers,skins}/`、`cache/`、`render_cache/`、`cookies/`、`temp/`）。
+运行期数据统一存放在 `data/ParserUID/`（含 `config.json`、`render_settings.json`、`parser_config/`、`addons/{parsers,skins}/`、`cache/`、`render_cache/`、`cookies/`、`temp/`、`icon_path/`），路径常量集中在 `ParserUID/core/paths.py`。
 
 ## Skills 导航（按任务按需读取）
 
@@ -69,7 +67,7 @@ ParserUID/                      # 插件根目录
 
 - **`import` 直达具体模块**：不要在 `__init__.py` 用 `__all__` 聚合转发业务函数。
 - **插件本体用相对导入**：插件自身生产代码的包内导入必须使用相对导入（禁止 `from ParserUID.xxx import ...`、`import ParserUID.xxx` 或等价动态绝对导入）；外部依赖（如 `gsuid_core`）保持绝对导入。此规范仅适用于插件本体，**对内置与第三方解析器包均不强制**。
-- **尽量单向导入**：推荐方向为 `utils` -> `render` -> `sender` / `parsers` -> `parser.py`。但**不要**专门为了单向导入把代码由简变繁；此时允许跨目录或逆向导入，但**必须主动告知用户**。
+- **尽量单向导入**：推荐方向为 `core/{paths,exceptions,text_utils,config,models}` -> `media` / `render` / `delivery` -> `parsers` -> `core/{registry,runtime}` -> `integrations`。但**不要**专门为了单向导入把代码由简变繁；此时允许跨目录或逆向导入，但**必须主动告知用户**。
 
 ### 2.3 常量、注释与路径
 

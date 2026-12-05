@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import msgspec
 
-from ...render.models import CustomTemplateAsset
+from ...render.models import CardAsset
 
 GitHubTextStyle = Literal[
     "paragraph",
@@ -237,7 +237,8 @@ class GitHubCardPayload:
     official_og_url: str
     page_og_url: str | None
     view: GitHubCardView
-    assets: tuple[CustomTemplateAsset, ...]
+    assets: tuple[CardAsset, ...]
+    view_name: Literal["repo", "thread", "release"] = "repo"
     fade_bottom: bool = False
     author_name: str = ""
     text_summary: str = ""

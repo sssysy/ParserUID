@@ -11,19 +11,23 @@
 | `author` | `Author` 或 `None` |
 | `timestamp` / `source_url` | 时间与来源 |
 | `cover_path` / `cover_url` | 封面本地路径或远程地址 |
-| `blocks` | 按原顺序排列的 `TextBlock` / `ImageBlock` |
+| `blocks` | 按原顺序排列的 `CardBlock`（`TextBlock` / `ImageBlock` / `BadgeRowBlock` / `KeyValueBlock` / `CodeBlock` / `QuoteBlock` / `TableBlock`） |
 | `metrics` | 卡片指标 |
 | `comments` | 评论与一级回复 |
 | `repost` | 可选的转发卡片 |
 | `video_duration` / `video_quality` | 视频信息 |
-| `is_video` | 是否使用视频版式 |
+| `card_type` / `is_video` | 语义卡型（默认 `"common"` / `"video"`，可扩展）与是否视频版式 |
+| `view` / `view_data` / `view_assets` | 平台细分子视图名、强类型视图载荷与托管图片资产（`CardAsset`） |
+| `render_profile` | 可选单卡画布覆盖（`RenderProfile`：宽高、主题底色、裁切上限、`fade_bottom`、页脚） |
 
 `block.path`、`cover_path`、`avatar_path` 都可能为 `None`。不要假设
-`blocks` 只有图片，也不要把文本块和图片块重新排序。
+`blocks` 只有文本和图片，也不要把各类块重新排序；皮肤不认识的扩展块应安全跳过而不抛错。
+
+> 除 `PreviewCard` 外，渲染入口还直接支持 `RawImageCard`（由解析器直出的本地图片或字节，经统一尺寸保护、超高裁切渐隐与大图压缩后输出）。
 
 ## 建议的接收顺序
 
-1. 读取字段并用 `isinstance` 区分 `TextBlock` / `ImageBlock`。
+1. 读取字段并用 `isinstance` 区分 `TextBlock` / `ImageBlock` 及可选扩展块（`BadgeRowBlock` / `KeyValueBlock` / `CodeBlock` / `QuoteBlock` / `TableBlock`）。
 2. 只读取非空且 `is_file()` 的本地图片路径。
 3. 需要裁切、圆角、渐隐或模糊时，在 `context.py` 中用 helpers 处理。
 4. 用 `data_uri()` 把图片交给 Jinja 上下文。
@@ -84,8 +88,7 @@ def prepare_context(card: PreviewCard) -> Mapping[str, object]:
 
 当前渲染器通过 `pytakumi` 出图，不能当作完整 Chromium 使用。
 
-- 普通图文按 620 CSS 逻辑宽度设计，最终输出 1000 像素宽；视频按 1000
-  逻辑宽度、96 DPI 设计。
+- 默认情况下普通图文按 620 CSS 逻辑宽度设计（输出 1000 像素宽）、视频按 1000 逻辑宽度（96 DPI）设计；如需自定义宽度、亮暗底色或裁切上限，可在 `manifest.json` 的 `profiles` 中按模板文件名显式声明（合并顺序：隐式默认 -> `manifest.profiles` -> 单卡 `card.render_profile`）。
 - `display:flex`、`display:grid`、`object-fit:cover`、圆角、阴影、
   `filter: blur()` 和普通渐变可用。
 - `zoom`、`backdrop-filter`、`mix-blend-mode` 和依赖外部浏览器字体回退的写法不稳定。

@@ -5,11 +5,10 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 from pathlib import Path
-from collections.abc import Sequence
 
 from .vip import ensure_concept_vip
 from .auth import KugouCredential, load_credential, credential_from_cookie
-from ..base import BaseParser, handle
+from ..base import BaseParser, HandlerResult, handle
 from .lyric import fetch_lyric
 from .crypto import LITE_PROFILE, STANDARD_PROFILE, ApiProfile
 from .detail import resolve_identity, resolve_share_hash, identity_from_query
@@ -17,8 +16,9 @@ from .models import SongIdentity, QualityOption, PrivilegeResult
 from ..config import ParserItemConfig
 from .quality import resolve_audio, fetch_privilege
 from .request import KugouRequest
-from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.models import Platform, MusicCardInfo
 from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan
 
 QUALITY_LABELS = {
     "128": "标准 128K",
@@ -45,7 +45,7 @@ class KugouParser(BaseParser):
         r"|(?P<before_hash>[^\s]* hash=(?P<hash>[0-9A-Fa-f]{32}))"
         r")",
     )
-    async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         song_hash = searched.groupdict().get("hash")
         if song_hash:
             return await self._parse_identity(SongIdentity(hash=song_hash.lower()))
@@ -57,7 +57,7 @@ class KugouParser(BaseParser):
         r"(?:(?:share|mixsong)/[A-Za-z0-9]+\.html(?:\?[^\s#]*)?"
         r"|[^\s#]*[?&](?:hash|chain|album_audio_id)=[^\s#&]+)",
     )
-    async def _parse_share(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_share(self, searched: re.Match[str]) -> DeliveryPlan:
         url = searched.group(0)
         identity = identity_from_query(url)
         if identity.hash:
@@ -68,7 +68,7 @@ class KugouParser(BaseParser):
         identity = await resolve_share_hash(client, url, chain=chain)
         return await self._parse_identity(identity)
 
-    async def _parse_identity(self, identity: SongIdentity) -> Sequence[ContentItem]:
+    async def _parse_identity(self, identity: SongIdentity) -> DeliveryPlan:
         if not identity.hash:
             raise ParseException("未找到酷狗歌曲 hash")
         profile = self._active_profile()
@@ -101,7 +101,7 @@ class KugouParser(BaseParser):
         if merged.album_audio_id:
             source_url = f"https://h5.kugou.com/v2/v-5a15aeb1/index.html?album_audio_id={merged.album_audio_id}"
 
-        await self.send_info(
+        card = self.build_card(
             title=meta.title,
             author=self.create_author(meta.singer),
             url=source_url,
@@ -121,18 +121,18 @@ class KugouParser(BaseParser):
         content = self.create_audio_content(
             loader=load_audio,
             duration=meta.duration,
-            music_card=MusicCardInfo(
-                audio_url=audio.url,
-                source_url=source_url,
-                title=meta.title,
-                artist=meta.singer,
-                cover_url=meta.cover_url or "",
-            ),
         )
-        items: list[ContentItem] = [content]
-        if lyric:
-            items.append(self.create_lyric_content(lyric))
-        return self.result(items)
+        music_card = MusicCardInfo(
+            audio_url=audio.url,
+            source_url=source_url,
+            title=meta.title,
+            artist=meta.singer,
+            cover_url=meta.cover_url or "",
+        )
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(content, music_card=music_card, lyric=lyric),
+        )
 
     def _active_profile(self) -> ApiProfile:
         enabled = self.config.values.get("use_concept_api")

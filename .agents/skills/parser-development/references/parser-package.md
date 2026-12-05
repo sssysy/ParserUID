@@ -56,8 +56,9 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
-from ...utils.exceptions import ParseException
-from ...utils.models import MediaContent, Platform
+from ...core.exceptions import ParseException
+from ...core.models import Platform
+from ...delivery.models import DeliveryPlan
 from ..base import BaseParser, handle
 from .models import ExamplePostInfo
 
@@ -69,7 +70,7 @@ class ExampleParser(BaseParser):
     )
 
     @handle("example.com/post/", r"example\.com/post/(?P<post_id>\d+)")
-    async def _parse_post(self, searched: re.Match[str]) -> list[MediaContent]:
+    async def _parse_post(self, searched: re.Match[str]) -> DeliveryPlan:
         post_id = searched.group("post_id")
         client = await self.get_client()
         resp = await client.get(f"https://api.example.com/post/{post_id}")
@@ -81,7 +82,7 @@ class ExampleParser(BaseParser):
         info = msgspec.json.decode(resp.content, type=ExamplePostInfo)
         author = self.create_author(name=info.author.name, uid=info.author.uid, avatar_url=info.author.avatar_url)
 
-        await self.send_info(
+        card = self.build_card(
             title=info.title,
             card_type="video",
             author=author,
@@ -89,9 +90,8 @@ class ExampleParser(BaseParser):
             url=f"https://example.com/post/{post_id}",
             cover_url=info.cover_url,
         )
-
         video = self.create_video_content(info.video_url)
-        return self.result([video])
+        return self.plan(card=card, items=[video])
 ```
 
 ## `__init__.py` 规则
@@ -129,7 +129,7 @@ from gsuid_core.models import Event
 
 from .auth import ExampleAuthError
 from .parser import ExampleParser
-from ...utils.exceptions import sanitize_error_text
+from ...core.exceptions import sanitize_error_text
 
 PARSER = ExampleParser
 
@@ -165,7 +165,7 @@ async def login(bot: Bot, ev: Event) -> None:
 - 解析器包（内置与第三方）均不强制相对导入，可按包内相对导入或加载器命名空间选择清晰写法。
 - `__init__.py` 导入失败时拒绝该解析器并记录错误；该失败不应让其他解析器无法注册。
   导入成功只代表 `PARSER` 和触发器已注册，不代表命令一定可用。
-- 不要从 `parsers/__init__.py`、`parsers/base.py`、`parser.py` 或插件全局配置中
+- 不要从 `parsers/__init__.py`、`parsers/base.py`、`core/runtime.py` 或全局 `core/config.py` 中
   手工导入平台命令模块。
 
 ### 触发器与命令约定
@@ -184,7 +184,7 @@ async def login(bot: Bot, ev: Event) -> None:
   不要假设裸命令名；用户实际触发方式以当前插件前缀配置为准。
 - 命令的直接反馈使用 `bot.send()`；这是命令模块允许直接发送的边界，不得把
   `bot.send()` 带进 `parser.py` 的自动解析处理函数。
-- 自动链接解析仍只走 `parser.py` 中的 `@handle` 和唯一 `on_parser_message` 入口。
+- 自动链接解析仍只走包内 `parser.py` 的 `@handle` 和 `core/runtime.py` 中唯一的 `on_parser_message` 入口。
   不得为同一个链接再注册命令触发器，也不得让命令入口接管普通聊天。
 
 ### 取得解析器实例
@@ -350,7 +350,7 @@ ParserUID/parsers/kugou/
   返回给模型的纯文本。
 - **插件负责**：扫描已启用解析器、校验工具名、注册与摘除、刷新词法索引、
   按需同步向量库、启动和关闭编排。
-- **`parser.py` 不参与**：不得在入口、注册表或解析器基类之外写平台分支；
+- **插件核心入口不参与**：不得在 `core/runtime.py`、`core/registry.py` 或 `parsers/base.py` 中写平台分支；
   平台 AI 工具内容只留在解析器包内。
 
 ### 2. 最小实现
@@ -373,8 +373,8 @@ from pydantic_ai import RunContext
 
 from gsuid_core.ai_core.models import ToolContext
 
-from ...utils.ai_models import AiToolSpec
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...integrations.ai_models import AiToolSpec
+from ...core.exceptions import ParseException, sanitize_error_text
 
 
 async def get_example_summary(
@@ -413,7 +413,7 @@ AI_TOOLS: tuple[AiToolSpec, ...] = (
 ```python
 from collections.abc import Sequence
 
-from ...utils.ai_models import AiToolSpec
+from ...integrations.ai_models import AiToolSpec
 from .ai_summary import AI_TOOLS
 
 
@@ -472,7 +472,7 @@ def _mentions_example(ctx: _ScanCtx) -> bool:
 ### 5. 规则
 
 - 解析器不得直接调用 `@ai_tools`；由插件统一注册，避免导入副作用。
-- 不得在 `parser.py`、`parsers/__init__.py` 或平台清单中写 AI 工具注册。
+- 不得在 `core/runtime.py`、`parsers/__init__.py` 或平台清单中写 AI 工具注册。
 - 工具名全局唯一；冲突时插件保留首个并记录两个平台，不静默覆盖。
 - 工具只注册已启用解析器；停用、删除或热重载后同步摘除。
 - 工具函数必须异步并带类型注解；不得使用 `Any`、`cast`、`type: ignore`。
@@ -511,14 +511,17 @@ def _mentions_example(ctx: _ScanCtx) -> bool:
 2. 请求平台 API 或解析页面（普通用 `get_client()`，防爬用 `get_curl_client()`）。
 3. 读取凭据：`cookie = self.get_config_value("cookie")`。
 4. 将响应使用 `msgspec.json.decode` 转换为平台专属 `msgspec.Struct` 模型（严禁 `Any`、`cast`、`type: ignore`）。
-5. 构造描述数据，调用统一接口 `await self.send_info(card_type=..., ...)`。
-6. 使用 `create_video_content` / `create_image_contents` 构造延迟下载媒体项。
-7. 返回按发送顺序排列的内容列表。
+5. 使用 `self.build_card(title=..., card_type=..., ...)` 构造预览卡片数据（轻异构平台可组合 `BadgeRowBlock` / `KeyValueBlock` / `CodeBlock` / `QuoteBlock` / `TableBlock`；重度定制平台在包内提供 `templates/` 并传 `view` / `view_data` / `view_assets` / `render_profile`；直出图片使用 `RawImageCard`）。
+6. 使用 `create_video_content` / `create_image_contents` / `build_music_entries` 构造延迟下载内容项。
+7. 通过 `return self.plan(card=card, items=[...])` 或 `return self.card_only(card)` 返回声明式 `DeliveryPlan`（旧式 `send_info()` + `result()` 仍兼容）。
 
-## 媒体内容构造方法
+## 卡片、投递与媒体构造方法
 
 优先使用基类提供的工厂方法：
 
+- `build_card(title=..., card_type=..., ...)`
+- `plan(card=..., items=..., stages=..., summary=...)` / `card_only(card)`
+- `build_music_entries(audio, music_card=..., lyric=...)`
 - `create_author(name=..., avatar_url=..., ...)`
 - `create_image_contents(urls=...)`
 - `create_video_content(url_or_path=...)`
@@ -528,5 +531,5 @@ def _mentions_example(ctx: _ScanCtx) -> bool:
 - `create_file_content(...)`
 - `create_text_content(...)`
 
-解析阶段不得调用 `get_path()` 或等价的强制下载方法。
-媒体将在发送层消费内容列表时按需下载。
+解析阶段不得调用 `path()` 或等价的强制下载方法。
+媒体将在投递管线执行内容阶段时按需下载。
