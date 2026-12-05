@@ -6,7 +6,7 @@ import asyncio
 from typing import Literal, Protocol, TypeAlias, runtime_checkable
 from pathlib import Path
 from dataclasses import dataclass
-from collections.abc import Callable, Awaitable
+from collections.abc import Callable, Sequence, Awaitable
 
 MediaKind: TypeAlias = Literal["image", "video", "audio", "file"]
 ContentKind: TypeAlias = Literal["text", "image", "video", "audio", "file"]
@@ -49,6 +49,12 @@ class MediaContentProtocol(ContentProtocol, Protocol):
 @runtime_checkable
 class NamedMediaProtocol(Protocol):
     name: str | None
+
+
+@runtime_checkable
+class PostSendNoticeProtocol(Protocol):
+    @property
+    def post_send_notices(self) -> tuple[str, ...]: ...
 
 
 @runtime_checkable
@@ -123,6 +129,7 @@ class MediaContent:
         self._path = path
         self._loader = loader
         self._task: asyncio.Task[Path] | None = None
+        self._post_send_notices: tuple[str, ...] = ()
 
     def kind(self) -> MediaKind:
         raise NotImplementedError
@@ -151,6 +158,15 @@ class MediaContent:
     def duration(self) -> float:
         """返回媒体时长；未知时为 0。"""
         return 0.0
+
+    @property
+    def post_send_notices(self) -> tuple[str, ...]:
+        """返回媒体成功发送后需要附加发送的提示文案。"""
+        return self._post_send_notices
+
+    def set_post_send_notices(self, notices: Sequence[str]) -> None:
+        """设置媒体成功发送后附加的提示文案，自动忽略空白项。"""
+        self._post_send_notices = tuple(text.strip() for text in notices if text.strip())
 
 
 class ImageContent(MediaContent):

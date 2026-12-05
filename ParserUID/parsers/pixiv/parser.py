@@ -22,11 +22,11 @@ from ..base import BaseParser, handle
 from .utils import (
     blur_image,
     build_text,
-    images_to_pdf,
     ugoira_to_gif,
     ugoira_to_pdf,
     clean_novel_text,
 )
+from ...media.pdf import images_to_pdf, format_skipped_pages_notice
 from ...core.config import MAX_CARD_IMAGE_BLOCKS
 from ...core.models import Platform, ContentItem, FileContent, ImageContent
 from ...render.blocks import build_image_blocks
@@ -116,7 +116,8 @@ class PixivParser(BaseParser):
 
         async def load_pdf() -> Path:
             paths: list[Path] = []
-            for u in image_urls:
+            failed_pages: list[int] = []
+            for page_num, u in enumerate(image_urls, start=1):
                 try:
                     p = await self.downloader.download_image(
                         u,
@@ -124,13 +125,19 @@ class PixivParser(BaseParser):
                         proxy=self.proxy,
                     )
                     paths.append(p)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    failed_pages.append(page_num)
+                    logger.warning(
+                        f"[Parser·Pixiv] 图片下载失败 | pid={pid} | page={page_num} | error_type={type(exc).__name__}",
+                    )
             if not paths:
                 raise ParseException("Pixiv 图片下载失败")
             cache_dir = get_res_path("ParserUID") / "cache"
             output_path = cache_dir / f"pixiv_{pid}.pdf"
-            return await asyncio.to_thread(images_to_pdf, paths, output_path)
+            pdf_path = await asyncio.to_thread(images_to_pdf, paths, output_path)
+            notice = format_skipped_pages_notice(failed_pages)
+            content.set_post_send_notices((notice,) if notice else ())
+            return pdf_path
 
         content.set_loader(load_pdf)
         return content

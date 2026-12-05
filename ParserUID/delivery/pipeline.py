@@ -35,6 +35,7 @@ from ..core.models import (
     NamedMediaProtocol,
     TextContentProtocol,
     MediaContentProtocol,
+    PostSendNoticeProtocol,
 )
 from .capabilities import AdapterCapabilities, resolve_capabilities
 from ..media.ffmpeg import probe_duration
@@ -170,12 +171,14 @@ async def send_image_bytes_or_path(bot: Bot, image: Path | bytes) -> bool:
 class _BuiltMediaSegment:
     segment: Message | None = None
     failure: str | None = None
+    notices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class _BuiltContent:
     segments: tuple[Message, ...] = ()
     failures: tuple[str, ...] = ()
+    notices: tuple[str, ...] = ()
 
 
 async def _validate_media_limits(
@@ -209,8 +212,9 @@ async def _build_media_segment(
     try:
         path = await item.path()
         await _validate_media_limits(path, item.duration, kind, capabilities)
+        notices = item.post_send_notices if isinstance(item, PostSendNoticeProtocol) else ()
         if kind == "image":
-            return _BuiltMediaSegment(segment=await _build_image_segment(path))
+            return _BuiltMediaSegment(segment=await _build_image_segment(path), notices=notices)
         file_name = item.name if isinstance(item, NamedMediaProtocol) and item.name else None
         return _BuiltMediaSegment(
             segment=await _build_non_image_segment(
@@ -218,7 +222,8 @@ async def _build_media_segment(
                 kind,
                 file_name,
                 send_music_as_voice=capabilities.send_music_as_voice,
-            )
+            ),
+            notices=notices,
         )
     except ResourceLimitException as exc:
         error_text = sanitize_error_text(str(exc), hide_local_paths=True) or DEFAULT_USER_ERROR
@@ -249,6 +254,7 @@ async def build_single_content_segments(
     return _BuiltContent(
         segments=(built.segment,) if built.segment is not None else (),
         failures=(built.failure,) if built.failure is not None else (),
+        notices=built.notices,
     )
 
 
@@ -321,6 +327,15 @@ async def execute_delivery_plan(
         pending_segments: list[Message] = []
         pending_count = 0
         pending_tags: set[str] = set()
+        pending_notices: list[str] = []
+
+        async def send_notices(notices: Sequence[str]) -> None:
+            nonlocal any_sent
+            if not notices:
+                return
+            # 后置提示独立发送，确保在文件发出后可见且不被合并转发吞掉。
+            if await _send_raw(bot, MessageSegment.text("\n".join(notices))):
+                any_sent = True
 
         async def flush_pending() -> None:
             nonlocal any_sent, pending_count
@@ -329,8 +344,10 @@ async def execute_delivery_plan(
             snapshot = list(pending_segments)
             count = pending_count
             tags_snapshot = set(pending_tags)
+            notices_snapshot = list(pending_notices)
             pending_segments.clear()
             pending_tags.clear()
+            pending_notices.clear()
             pending_count = 0
             should_merge = caps.forward_threshold > 0 and count >= caps.forward_threshold
             if should_merge:
@@ -346,6 +363,7 @@ async def execute_delivery_plan(
             if ok:
                 any_sent = True
                 delivered_tags.update(tags_snapshot)
+                await send_notices(notices_snapshot)
 
         async def deliver_single(
             item: SingleDeliveryItem,
@@ -421,6 +439,7 @@ async def execute_delivery_plan(
                     any_sent = True
                     delivered_tags.update(item.tags)
                     delivered_tags.update(extra_tags)
+                    await send_notices(built.notices)
                     return True, built.failures
                 return False, built.failures
 
@@ -435,6 +454,7 @@ async def execute_delivery_plan(
                     any_sent = True
                     delivered_tags.update(item.tags)
                     delivered_tags.update(extra_tags)
+                    await send_notices(built.notices)
                     return True, built.failures
                 return False, built.failures
 
@@ -442,6 +462,7 @@ async def execute_delivery_plan(
             pending_count += 1
             pending_tags.update(item.tags)
             pending_tags.update(extra_tags)
+            pending_notices.extend(built.notices)
             return True, built.failures
 
         for entry in stage.entries:

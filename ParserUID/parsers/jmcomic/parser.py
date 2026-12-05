@@ -15,8 +15,8 @@ from gsuid_core.logger import logger
 from ..base import BaseParser, handle
 from .models import JmPhotoItem, JmPhotoDetail, JmOptionProtocol, JmAsyncClientProtocol
 from .comment import comment_limit, decode_comments
-from ...media.pdf import images_to_pdf
-from ...core.models import Platform, ContentItem
+from ...media.pdf import images_to_pdf, format_skipped_pages_notice
+from ...core.models import Platform, ContentItem, FileContent
 from ...render.models import Comment
 from ...core.exceptions import ParseException, DownloadException
 
@@ -93,27 +93,37 @@ class JMComicParser(BaseParser):
     async def _download_all_photo(
         self,
         photo_detail: JmPhotoDetail,
-    ) -> list[Path]:
+    ) -> tuple[list[Path], list[int]]:
         semaphore = asyncio.Semaphore(self.IMAGE_CONCURRENCY)
 
-        async def download_and_decode(photo: JmPhotoItem) -> Path | None:
+        async def download_and_decode(page_num: int, photo: JmPhotoItem) -> tuple[int, Path | None]:
             async with semaphore:
                 try:
                     raw_path = await self.downloader.download_image(photo.img_url, proxy=self.proxy)
-                    return await asyncio.to_thread(
+                    decoded = await asyncio.to_thread(
                         self._decode_img,
                         photo.img_url,
                         photo.scramble_id,
                         raw_path,
                     )
+                    return page_num, decoded
                 except Exception as exc:
                     logger.warning(
-                        f"[Parser·JMComic] 图片下载或解密失败 | error_type={type(exc).__name__}",
+                        f"[Parser·JMComic] 图片下载或解密失败 | page={page_num} | error_type={type(exc).__name__}",
                     )
-                    return None
+                    return page_num, None
 
-        results = await asyncio.gather(*(download_and_decode(photo) for photo in photo_detail))
-        return [path for path in results if path is not None]
+        results = await asyncio.gather(
+            *(download_and_decode(page_num, photo) for page_num, photo in enumerate(photo_detail, start=1))
+        )
+        image_paths: list[Path] = []
+        failed_pages: list[int] = []
+        for page_num, path in results:
+            if path is None:
+                failed_pages.append(page_num)
+            else:
+                image_paths.append(path)
+        return image_paths, failed_pages
 
     async def _build_pdf(
         self,
@@ -130,9 +140,14 @@ class JMComicParser(BaseParser):
         self,
         photo_detail: JmPhotoDetail,
         comic_id: str,
+        file_content: FileContent | None = None,
     ) -> Path:
-        image_paths = await self._download_all_photo(photo_detail)
-        return await self._build_pdf(image_paths, comic_id)
+        image_paths, failed_pages = await self._download_all_photo(photo_detail)
+        pdf_path = await self._build_pdf(image_paths, comic_id)
+        if file_content is not None:
+            notice = format_skipped_pages_notice(failed_pages)
+            file_content.set_post_send_notices((notice,) if notice else ())
+        return pdf_path
 
     async def _load_photo(self, photo: JmPhotoItem) -> Path:
         raw_path = await self.downloader.download_image(photo.img_url, proxy=self.proxy)
@@ -258,9 +273,9 @@ class JMComicParser(BaseParser):
                 raise ParseException("超过最大页数")
 
             if download_photos and send_mode == "pdf":
-                final_contents.append(
-                    self.create_file_content(loader=lambda: self._load_pdf(photo_detail, comic_id)),
-                )
+                pdf_content = self.create_file_content()
+                pdf_content.set_loader(lambda: self._load_pdf(photo_detail, comic_id, pdf_content))
+                final_contents.append(pdf_content)
             elif download_photos and send_mode == "merge":
                 for photo in photo_detail:
                     content = self.create_image_content(

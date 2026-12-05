@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 
 from PIL import Image
 
@@ -43,3 +43,12 @@ def _iter_image_pages(image_paths: Iterable[Path]) -> Iterator[Image.Image]:
 def images_to_pdf(image_paths: Iterable[Path], output_path: Path) -> Path:
     """把图片文件逐页合成为 PDF。"""
     return write_pdf_pages(_iter_image_pages(image_paths), output_path)
+
+
+def format_skipped_pages_notice(failed_pages: Sequence[int]) -> str | None:
+    """将 1-based 失败页码格式化为跳过提示文案。"""
+    pages = sorted({page for page in failed_pages if page > 0})
+    if not pages:
+        return None
+    joined = ", ".join(str(page) for page in pages)
+    return f"第 {joined} 页下载失败，已跳过"
