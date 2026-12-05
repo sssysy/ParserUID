@@ -8,6 +8,7 @@ from gsuid_core.logger import logger
 from gsuid_core.data_store import get_res_path
 from gsuid_core.utils.plugins_config.models import (
     GSC,
+    GsDivider,
     GsIntConfig,
     GsStrConfig,
     GsBoolConfig,
@@ -24,9 +25,20 @@ THIRDPARTY_SKINS_DIR: Final = DATA_DIR / "addons" / "skins"
 
 DEFAULT_SKIN_PACK: Final = "default"
 MAX_CARD_IMAGE_BLOCKS: Final = 9
+CACHE_STRATEGY_SIZE: Final = "按大小"
+CACHE_STRATEGY_TIME: Final = "按时间"
+CACHE_CLEANUP_STRATEGY_OPTIONS: Final[tuple[str, ...]] = (
+    CACHE_STRATEGY_SIZE,
+    CACHE_STRATEGY_TIME,
+)
 
 
 CONFIG_DEFAULT: dict[str, GSC] = {
+    "parse_settings_divider": GsDivider(
+        title="解析设置",
+        desc="控制链接识别、触发反馈、解析限制与代理。",
+        data="解析设置",
+    ),
     "parse_replies": GsBoolConfig(
         title="解析引用内容",
         desc="开启后，当前消息没有链接时扫描被引用消息的正文和分享卡片。",
@@ -36,6 +48,52 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         title="对 OneBotUID 触发解析时启用贴表情",
         desc="仅在通过 [OneBotUID](https://github.com/xiowo/OneBotUID) 连接至 GsCore 时生效；解析命中后对触发消息贴睁眼表情，未安装 OneBotUID 时自动跳过。",
         data=False,
+    ),
+    "send_trigger_feedback": GsBoolConfig(
+        title="解析触发文字反馈",
+        desc="开启后，解析链接命中并进入后台解析时，发送文字反馈。",
+        data=False,
+    ),
+    "trigger_feedback_text": GsStrConfig(
+        title="解析触发反馈文本",
+        desc="发送触发反馈时使用；{} 会替换为解析器的平台名称。",
+        data="识别 | {}",
+    ),
+    "task_timeout_seconds": GsIntConfig(
+        title="任务超时时间",
+        desc="从任务开始到发送结束的总时限，单位秒；最小生效值为 1。",
+        data=180,
+    ),
+    "max_file_size_mb": GsIntConfig(
+        title="文件大小上限",
+        desc="单个媒体文件的下载上限，单位 MB；最小生效值为 1。",
+        data=100,
+    ),
+    "max_video_duration_minutes": GsIntConfig(
+        title="视频时长上限",
+        desc="单个视频的最大时长，单位分钟；最小生效值为 1。",
+        data=30,
+    ),
+    "max_audio_duration_minutes": GsIntConfig(
+        title="音频时长上限",
+        desc="单个音频的最大时长，单位分钟；最小生效值为 1。",
+        data=20,
+    ),
+    "debounce_seconds": GsIntConfig(
+        title="防抖秒数",
+        desc="同一会话重复链接的忽略时长；0 表示关闭防抖。",
+        data=300,
+    ),
+    "proxy_url": GsStrConfig(
+        title="代理地址",
+        desc="供启用“使用代理”的解析器共用，例如 http://127.0.0.1:7890；留空表示直连。",
+        data="",
+        regex=r"^(|https?://[^\s]+)$",
+    ),
+    "send_settings_divider": GsDivider(
+        title="发送设置",
+        desc="控制预览卡片、解析结果、音乐发送与渲染字体。",
+        data="发送设置",
     ),
     "send_render_preview": GsBoolConfig(
         title="发送渲染预览卡片",
@@ -62,61 +120,36 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         desc="仅限 OneBotUID 适配器连接可用",
         data=False,
     ),
-    "send_trigger_feedback": GsBoolConfig(
-        title="解析触发文字反馈",
-        desc="开启后，解析链接命中并进入后台解析时，发送文字反馈。",
-        data=False,
-    ),
-    "trigger_feedback_text": GsStrConfig(
-        title="解析触发反馈文本",
-        desc="发送触发反馈时使用；{} 会替换为解析器的平台名称。",
-        data="识别 | {}",
-    ),
-    "proxy_url": GsStrConfig(
-        title="代理地址",
-        desc="供启用“使用代理”的解析器共用，例如 http://127.0.0.1:7890；留空表示直连。",
-        data="",
-        regex=r"^(|https?://[^\s]+)$",
-    ),
-    "task_timeout_seconds": GsIntConfig(
-        title="任务超时时间",
-        desc="从任务开始到发送结束的总时限，单位秒；最小生效值为 1。",
-        data=180,
-    ),
-    "max_file_size_mb": GsIntConfig(
-        title="文件大小上限",
-        desc="单个媒体文件的下载上限，单位 MB；最小生效值为 1。",
-        data=100,
-    ),
-    "max_video_duration_minutes": GsIntConfig(
-        title="视频时长上限",
-        desc="单个视频的最大时长，单位分钟；最小生效值为 1。",
-        data=30,
-    ),
-    "max_audio_duration_minutes": GsIntConfig(
-        title="音频时长上限",
-        desc="单个音频的最大时长，单位分钟；最小生效值为 1。",
-        data=20,
-    ),
     "node_threshold": GsIntConfig(
         title="合并转发阈值",
         desc="结果内容达到该数量时尝试合并转发，默认 3。",
         data=3,
     ),
-    "debounce_seconds": GsIntConfig(
-        title="防抖秒数",
-        desc="同一会话重复链接的忽略时长；0 表示关闭防抖。",
-        data=300,
-    ),
-    "cache_retention_days": GsIntConfig(
-        title="缓存保留天数",
-        desc="每小时定时清理超过该天数的下载和渲染缓存文件；0 表示不清理。",
-        data=1,
-    ),
     "render_font_families": GsListStrConfig(
         title="图片渲染字体列表",
         desc="按序从上往下依次注册，请确保输入字体已在系统中安装！重启后生效",
         data=[],
+    ),
+    "cache_settings_divider": GsDivider(
+        title="缓存设置",
+        desc="控制下载与渲染缓存的清理策略与阈值。",
+        data="缓存设置",
+    ),
+    "cache_cleanup_strategies": GsListStrConfig(
+        title="缓存清理策略",
+        desc="可同时选择多种策略，任一策略触发即执行清理；留空表示不自动清理。",
+        data=[CACHE_STRATEGY_SIZE, CACHE_STRATEGY_TIME],
+        options=list(CACHE_CLEANUP_STRATEGY_OPTIONS),
+    ),
+    "cache_retention_hours": GsIntConfig(
+        title="缓存保留时长",
+        desc="按时间清理时的缓存保留时长，单位小时；默认 1，0 表示不按时间清理。",
+        data=1,
+    ),
+    "cache_cleanup_max_size_mb": GsIntConfig(
+        title="触发清理大小",
+        desc="按大小清理时的缓存大小上限，单位 MB；默认 2048，0 表示不按大小清理。",
+        data=2048,
     ),
 }
 
@@ -134,6 +167,7 @@ _LEGACY_CONFIG_KEYS: Final = (
     "node_enabled",
     "node_supported_sessions",
     "cache_cleanup_time",
+    "cache_retention_days",
 )
 _SKIN_NAME_ALLOWED: Final = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
@@ -288,10 +322,29 @@ def max_audio_duration_seconds() -> float:
     return float(minutes * 60)
 
 
+def cache_cleanup_strategies() -> tuple[str, ...]:
+    """返回已启用的缓存清理策略。"""
+    item = parser_config.get_config("cache_cleanup_strategies")
+    if not isinstance(item, GsListStrConfig):
+        return ()
+    selected: list[str] = []
+    for raw in item.data:
+        strategy = raw.strip()
+        if strategy in CACHE_CLEANUP_STRATEGY_OPTIONS and strategy not in selected:
+            selected.append(strategy)
+    return tuple(selected)
+
+
 def cache_retention_seconds() -> int:
-    """返回缓存保留时长，单位秒；0 表示不自动清理。"""
-    days = max(0, int(parser_config.get_config("cache_retention_days").data))
-    return days * 24 * 60 * 60
+    """返回缓存保留时长，单位秒；0 表示不按时间自动清理。"""
+    hours = max(0, int(parser_config.get_config("cache_retention_hours").data))
+    return hours * 60 * 60
+
+
+def cache_cleanup_max_size_bytes() -> int:
+    """返回触发缓存清理的大小上限，单位字节；0 表示不按大小自动清理。"""
+    megabytes = max(0, int(parser_config.get_config("cache_cleanup_max_size_mb").data))
+    return megabytes * 1024 * 1024
 
 
 def render_font_families() -> tuple[str, ...]:

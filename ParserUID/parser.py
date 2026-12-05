@@ -18,6 +18,7 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.server import on_core_start, on_core_shutdown
 
+from .cache import close_cache_tasks, schedule_size_cleanup
 from .config import (
     THIRDPARTY_SKINS_DIR,
     THIRDPARTY_PARSERS_DIR,
@@ -495,6 +496,8 @@ class ParserRuntime:
                 f"error_type={type(exc).__name__} | elapsed={elapsed:.1f}s | error={error_text}",
             )
             await self._notify_error(bot, format_user_error(exc, matched.parser.platform.display_name))
+        finally:
+            schedule_size_cleanup()
 
     async def _parse_and_send(self, bot: Bot, ev: Event, matched: ParserMatch) -> None:
         async def desc_sink(description: Description) -> None:
@@ -741,6 +744,7 @@ def _ensure_addons_dirs() -> None:
 async def _close_parser_runtime() -> None:
     unregister_ai_hook()
     await close_runtime()
+    await close_cache_tasks()
     from .render.runtime import close_render_assets
 
     await close_render_assets()

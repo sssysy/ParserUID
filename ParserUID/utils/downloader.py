@@ -6,6 +6,8 @@ import io
 import os
 import time
 import uuid
+import errno
+import shutil
 import asyncio
 import hashlib
 from typing import Final
@@ -27,6 +29,7 @@ from .exceptions import DownloadException, FileSizeLimitException
 DEFAULT_IMAGE_MAX_BYTES: Final = 20 * 1024 * 1024
 DEFAULT_CACHE_MAX_AGE_SECONDS: Final = 7 * 24 * 60 * 60
 CACHE_DIR: Final = get_res_path("ParserUID") / "cache"
+TEMP_DIR: Final = get_res_path("ParserUID") / "temp"
 
 _CONNECT_TIMEOUT: Final = 15.0
 _READ_TIMEOUT: Final = 60.0
@@ -48,12 +51,20 @@ _PIL_FORMATS: Final = frozenset({"PNG", "JPEG", "GIF", "WEBP", "BMP"})
 class Downloader:
     """流式网络下载器，支持断点、重试与 yt-dlp。"""
 
-    def __init__(self, cache_dir: Path = CACHE_DIR) -> None:
+    def __init__(
+        self,
+        cache_dir: Path = CACHE_DIR,
+        temp_dir: Path | None = None,
+    ) -> None:
         self.cache_dir = cache_dir
-        try:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-        except (PermissionError, OSError):
-            pass
+        self.temp_dir = (
+            temp_dir if temp_dir is not None else (TEMP_DIR if cache_dir == CACHE_DIR else cache_dir.parent / "temp")
+        )
+        for directory in (self.cache_dir, self.temp_dir):
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except (PermissionError, OSError):
+                pass
         self._client: httpx.AsyncClient | None = None
         self._client_proxy: str | None = None
 
@@ -108,6 +119,7 @@ class Downloader:
             if cached_size > limit:
                 raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
             if cached_size > 0:
+                await asyncio.to_thread(_touch_cache_file, target)
                 return target
 
         candidates = [url, *(fallback_urls or ())]
@@ -147,7 +159,8 @@ class Downloader:
     ) -> Path:
         client = await self.get_client(proxy=proxy)
         req_headers = {"User-Agent": _USER_AGENT, **(headers or {})}
-        temporary = self.cache_dir / f".{target.name}.{uuid.uuid4().hex}.part"
+        await asyncio.to_thread(self.temp_dir.mkdir, parents=True, exist_ok=True)
+        temporary = self.temp_dir / f".{target.name}.{uuid.uuid4().hex}.part"
 
         try:
             async with client.stream("GET", url, headers=req_headers) as response:
@@ -169,7 +182,7 @@ class Downloader:
             if total_downloaded == 0:
                 raise DownloadException("下载得到 0 字节文件")
 
-            await asyncio.to_thread(os.replace, temporary, target)
+            await asyncio.to_thread(_move_to_cache, temporary, target)
             return target
         finally:
             await asyncio.to_thread(temporary.unlink, missing_ok=True)
@@ -189,7 +202,11 @@ class Downloader:
             proxy=proxy,
             max_bytes=max_bytes,
         )
-        await asyncio.to_thread(self._verify_image, target)
+        try:
+            await asyncio.to_thread(self._verify_image, target)
+        except Exception:
+            await asyncio.to_thread(target.unlink, missing_ok=True)
+            raise
         return target
 
     async def download_video(
@@ -256,9 +273,11 @@ class Downloader:
         if cached_size > 0:
             if cached_size > limit:
                 raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
+            await asyncio.to_thread(_touch_cache_file, target)
             return target
 
-        temporary = self.cache_dir / f".{target.stem}.{uuid.uuid4().hex}.tmp.mp4"
+        await asyncio.to_thread(self.temp_dir.mkdir, parents=True, exist_ok=True)
+        temporary = self.temp_dir / f".{target.stem}.{uuid.uuid4().hex}.tmp.mp4"
         last_error: Exception | None = None
         try:
             for candidate_url in candidates:
@@ -272,7 +291,7 @@ class Downloader:
                         max_bytes=limit,
                         timeout=timeout,
                     )
-                    await asyncio.to_thread(os.replace, temporary, target)
+                    await asyncio.to_thread(_move_to_cache, temporary, target)
                     return target
                 except FileSizeLimitException:
                     raise
@@ -359,9 +378,12 @@ class Downloader:
             raise DownloadException("未安装 yt-dlp，无法解析此类视频") from exc
 
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
-        outtmpl = str(self.cache_dir / f"{digest}.%(ext)s")
+        run_prefix = f"{digest}.{uuid.uuid4().hex}"
+        outtmpl = str(self.temp_dir / f"{run_prefix}.%(ext)s")
 
         def _sync_ytdlp_run() -> Path:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            self.temp_dir.mkdir(parents=True, exist_ok=True)
             opts: dict[str, object] = {
                 "outtmpl": outtmpl,
                 "format": "bestaudio/best" if audio_only else "bestvideo+bestaudio/best",
@@ -379,26 +401,35 @@ class Downloader:
                 opts["download_ranges"] = _ytdlp_download_range(download_ranges)
             opts["max_filesize"] = limit
 
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                if info is None:
-                    raise DownloadException("yt-dlp 未返回媒体信息")
-                downloaded_file = ydl.prepare_filename(info)
-                result_path = Path(downloaded_file)
-                if not result_path.is_file():
-                    mp4_alt = result_path.with_suffix(".mp4")
-                    if mp4_alt.is_file():
-                        result_path = mp4_alt
-                    else:
-                        mkv_alt = result_path.with_suffix(".mkv")
-                        if mkv_alt.is_file():
-                            result_path = mkv_alt
-                if not result_path.is_file():
-                    raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
-                if result_path.stat().st_size > limit:
-                    result_path.unlink(missing_ok=True)
-                    raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
-                return result_path
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                    if info is None:
+                        raise DownloadException("yt-dlp 未返回媒体信息")
+                    downloaded_file = ydl.prepare_filename(info)
+                    result_path = Path(downloaded_file)
+                    if not result_path.is_file():
+                        mp4_alt = result_path.with_suffix(".mp4")
+                        if mp4_alt.is_file():
+                            result_path = mp4_alt
+                        else:
+                            mkv_alt = result_path.with_suffix(".mkv")
+                            if mkv_alt.is_file():
+                                result_path = mkv_alt
+                    if not result_path.is_file():
+                        raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
+                    if result_path.stat().st_size > limit:
+                        result_path.unlink(missing_ok=True)
+                        raise FileSizeLimitException(f"文件大小超出限制（上限 {format_size_bytes(limit)}）")
+                    if result_path.parent == self.temp_dir:
+                        target_path = self.cache_dir / f"{digest}{result_path.suffix}"
+                        _move_to_cache(result_path, target_path)
+                        result_path = target_path
+                    _touch_cache_file(result_path)
+                    return result_path
+            finally:
+                for leftover in self.temp_dir.glob(f"{run_prefix}.*"):
+                    leftover.unlink(missing_ok=True)
 
         return await asyncio.to_thread(_sync_ytdlp_run)
 
@@ -455,16 +486,39 @@ class Downloader:
 
     async def clean_cache(self, max_age_seconds: int = DEFAULT_CACHE_MAX_AGE_SECONDS) -> int:
         """清理超过指定时长的缓存文件。"""
-        if not await asyncio.to_thread(self.cache_dir.is_dir):
-            return 0
-        cutoff = time.time() - max(0, max_age_seconds)
-        entries = await asyncio.to_thread(list, self.cache_dir.iterdir())
-        removed = 0
-        for entry in entries:
-            if entry.is_file() and entry.stat().st_mtime < cutoff:
-                entry.unlink(missing_ok=True)
-                removed += 1
-        return removed
+
+        def _sync_clean() -> int:
+            if not self.cache_dir.is_dir():
+                return 0
+            cutoff = time.time() - max(0, max_age_seconds)
+            removed = 0
+            for entry in self.cache_dir.iterdir():
+                try:
+                    if entry.is_file() and entry.stat().st_mtime < cutoff:
+                        entry.unlink(missing_ok=True)
+                        removed += 1
+                except FileNotFoundError:
+                    continue
+            return removed
+
+        return await asyncio.to_thread(_sync_clean)
+
+
+def _move_to_cache(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(source, target)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.move(str(source), str(target))
+
+
+def _touch_cache_file(path: Path) -> None:
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
 
 
 def _ytdlp_download_range(value: str) -> object:

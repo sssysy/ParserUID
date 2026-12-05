@@ -112,15 +112,15 @@ async def send_description(
     del ev
     from .render.runtime import render_preview
 
-    image_path = await render_preview(
+    image_bytes = await render_preview(
         description,
         skin=default_skin_pack(),
         proxy=_CURRENT_SEND_PROXY.get(),
     )
-    if image_path is None:
+    if not image_bytes:
         logger.warning("[Parser·发送] 描述卡片渲染失败")
         return
-    await send_preview_card(bot, image_path)
+    await send_preview_card(bot, image_bytes)
 
 
 def build_text_fallback(
@@ -146,10 +146,10 @@ def build_text_fallback(
     return "\n".join(lines)
 
 
-async def send_preview_card(bot: Bot, image_path: Path) -> bool:
-    """发送已由渲染层生成的本地预览卡片。"""
+async def send_preview_card(bot: Bot, image: Path | bytes) -> bool:
+    """发送已由渲染层生成的预览卡片。"""
     try:
-        segment = await asyncio.to_thread(MessageSegment.image, image_path)
+        segment = await asyncio.to_thread(MessageSegment.image, image)
     except OSError as exc:
         logger.error(f"[Parser·发送] 预览卡片读取失败 | error_type={type(exc).__name__}")
         return False

@@ -26,11 +26,10 @@ from .models import (
     PreviewCard,
     CommentReply,
 )
-from ..config import render_font_families, large_render_compression_enabled
+from ..config import large_render_compression_enabled
 from .helpers import (
     MAX_RENDER_EDGE,
     encode_png,
-    file_digest,
 )
 from .registry import (
     SkinPackage,
@@ -60,7 +59,6 @@ PREVIEW_LIGHT_DOT: Final = (148, 163, 184)
 PREVIEW_DARK_DOT: Final = (226, 232, 240)
 LARGE_RENDER_COMPRESSION_BYTES: Final = 2 * 1024 * 1024
 LARGE_RENDER_JPEG_QUALITY: Final = 90
-_RENDER_VERSION: Final = "22"
 
 _configured_families: tuple[str, ...] = ()
 
@@ -479,22 +477,14 @@ async def render_preview(
     *,
     skin: str = "default",
     proxy: str | None = None,
-) -> Path:
-    """准备资源，用指定皮肤渲染卡片，并返回缓存的图片路径。"""
+) -> bytes:
+    """准备资源，用指定皮肤渲染卡片，并返回图片字节。"""
     return await _render_preview(card, skin=skin, proxy=proxy)
 
 
-async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) -> Path:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) -> bytes:
     dark = card.is_video
     package = await asyncio.to_thread(resolve_skin_pack, skin, builtin_dir=PACK_DIR)
-    digest = _digest_card(card, skin, package.manifest)
-    cache_stem = f"{sheet_name(dark)}_{digest}"
-    for suffix in (".jpg", ".png"):
-        cached = CACHE_DIR / f"{cache_stem}{suffix}"
-        if cached.is_file():
-            return cached
-
     ready_card = await ensure_card_assets(card, proxy=proxy)
     pack_dir = package.pack_dir
     manifest = package.manifest
@@ -519,26 +509,30 @@ async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) ->
     image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
     if large_render_compression_enabled():
         image_bytes = await asyncio.to_thread(_compress_large_render, image_bytes, video=dark)
-    suffix = ".jpg" if image_bytes.startswith(b"\xff\xd8\xff") else ".png"
-    path = CACHE_DIR / f"{cache_stem}{suffix}"
-    await asyncio.to_thread(path.write_bytes, image_bytes)
-    return path
+    return image_bytes
 
 
 async def clean_render_cache(*, max_age_seconds: int = RENDER_CACHE_MAX_AGE_SECONDS) -> int:
-    """删除过期的渲染卡片并返回删除数量。"""
-    if not CACHE_DIR.is_dir():
-        return 0
-    import time
+    """删除历史残留的过期渲染卡片并返回删除数量。"""
 
-    cutoff = time.time() - max(0, max_age_seconds)
-    removed = 0
-    for path in CACHE_DIR.iterdir():
-        if not path.is_file() or path.stat().st_mtime >= cutoff:
-            continue
-        await asyncio.to_thread(path.unlink, missing_ok=True)
-        removed += 1
-    return removed
+    def _sync_clean() -> int:
+        if not CACHE_DIR.is_dir():
+            return 0
+        import time
+
+        cutoff = time.time() - max(0, max_age_seconds)
+        removed = 0
+        for path in CACHE_DIR.iterdir():
+            try:
+                if not path.is_file() or path.stat().st_mtime >= cutoff:
+                    continue
+                path.unlink(missing_ok=True)
+                removed += 1
+            except FileNotFoundError:
+                continue
+        return removed
+
+    return await asyncio.to_thread(_sync_clean)
 
 
 async def close_render_assets() -> None:
@@ -548,77 +542,3 @@ async def close_render_assets() -> None:
 
 def sheet_name(video: bool) -> str:
     return "video" if video else "common"
-
-
-def _digest_card(card: PreviewCard, skin: str, manifest: SkinManifest) -> str:
-    import hashlib
-
-    parts = [
-        _RENDER_VERSION,
-        ",".join(render_font_families()),
-        skin,
-        card.platform_name,
-        _path_digest(card.platform_logo_path),
-        card.title,
-        card.text,
-        _source_digest(card.cover_path, card.cover_url),
-        str(card.timestamp or ""),
-        str(card.source_url or ""),
-        str(card.extra_info or ""),
-        str(card.video_duration or ""),
-        str(card.video_quality or ""),
-        _metric_color(manifest, _select_template(card, manifest)[0]),
-    ]
-    if card.author is not None:
-        parts.extend(
-            (
-                card.author.name,
-                card.author.description or "",
-                card.author.uid or "",
-                _source_digest(card.author.avatar_path, card.author.avatar_url),
-            )
-        )
-        parts.extend(f"am:{item.label}:{item.value}" for item in card.author.metrics)
-    parts.extend(f"m:{item.label}:{item.value}:{_path_digest(item.icon_path)}" for item in card.metrics)
-    for comment in card.comments:
-        parts.extend(
-            (
-                comment.author_name,
-                comment.text,
-                comment.location or "",
-                comment.timestamp or "",
-                comment.like_count or "",
-                comment.reply_count or "",
-                _source_digest(comment.avatar_path, comment.avatar_url),
-            )
-        )
-        for reply in comment.replies:
-            parts.extend(
-                (
-                    reply.author_name,
-                    reply.text,
-                    reply.parent_author or "",
-                    _source_digest(reply.avatar_path, reply.avatar_url),
-                )
-            )
-    for block in card.blocks:
-        if isinstance(block, TextBlock):
-            parts.append("t:" + block.text)
-        else:
-            parts.extend(("i:", _source_digest(block.path, block.url), block.caption or ""))
-    if card.repost is not None:
-        parts.append("repost:")
-        parts.append(_digest_card(card.repost, skin, manifest))
-    return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()[:16]
-
-
-def _path_digest(path: Path | None) -> str:
-    if path is None:
-        return ""
-    return f"{path.name}:{file_digest(path)}"
-
-
-def _source_digest(path: Path | None, url: str | None) -> str:
-    if path is not None:
-        return _path_digest(path)
-    return f"url:{url or ''}"
