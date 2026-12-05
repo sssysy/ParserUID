@@ -56,7 +56,11 @@ async def sign_music_card(info: MusicCardInfo) -> str:
         logger.warning("[Parser·音乐卡片] 音乐签名 API 地址无效")
         raise MusicCardException("音乐签名 API 地址无效")
 
-    params: dict[str, str] = {"url": info.audio_url, "jump": info.source_url}
+    params: dict[str, str] = {
+        "url": info.audio_url,
+        "jump": info.source_url,
+        "format": "qq",
+    }
     if info.title:
         params["song"] = info.title
     if info.artist:
