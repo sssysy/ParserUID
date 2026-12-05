@@ -25,8 +25,8 @@
 ```python
 # 改造前
 @sv.on_command("个股")
-async def send_stock_img(bot: Bot, ev: Event):
-    ...
+async def send_stock_img(bot: Bot, ev: Event): ...
+
 
 # 改造后
 @sv.on_command(
@@ -42,8 +42,7 @@ async def send_stock_img(bot: Bot, ev: Event):
               - 多个标的以空格分隔，例如 "证券ETF 白酒ETF"
     """,
 )
-async def send_stock_img(bot: Bot, ev: Event):
-    ...
+async def send_stock_img(bot: Bot, ev: Event): ...
 ```
 
 **`to_ai` 的本质**：这段字符串就是 AI 看到的工具 docstring。AI 依据它判断"什么时候调这个工具"以及"text 参数应该填什么"。
@@ -338,8 +337,7 @@ async def query_evaluation(bot: Bot, ev: Event):
         text: 无需参数，留空即可
     """,
 )
-async def get_fortune(bot: Bot, ev: Event):
-    ...
+async def get_fortune(bot: Bot, ev: Event): ...
 ```
 
 **`on_regex` 示例**：
@@ -489,10 +487,12 @@ from gsuid_core.models import Event
 
 sv = SV("大盘云图")
 
+
 @sv.on_command(("大盘云图"))
 async def send_cloudmap_img(bot: Bot, ev: Event):
     im = await render_image("大盘云图", ev.text.strip())
     await bot.send(im)
+
 
 @sv.on_fullmatch(("我的个股"))
 async def send_my_stock_img(bot: Bot, ev: Event):
@@ -502,6 +502,7 @@ async def send_my_stock_img(bot: Bot, ev: Event):
     txt = " ".join(convert_list(uid)[:5])
     im = await render_image(txt, "single-stock")
     await bot.send(im)
+
 
 @sv.on_command(("个股"))
 async def send_stock_img(bot: Bot, ev: Event):
@@ -519,6 +520,7 @@ from gsuid_core.bot import Bot
 from gsuid_core.models import Event
 
 sv = SV("大盘云图")
+
 
 @sv.on_command(
     ("大盘云图"),
@@ -562,7 +564,7 @@ async def send_my_stock_img(bot: Bot, ev: Event):
 
 @sv.on_command(
     ("个股"),
-    to_ai='''查询股票/ETF的K线图或分时图
+    to_ai="""查询股票/ETF的K线图或分时图
 
     当用户询问某只股票/ETF今天走势、分时图、日K、周K、月K时调用。
     支持同时查询多只股票。
@@ -575,7 +577,7 @@ async def send_my_stock_img(bot: Bot, ev: Event):
               - "月k"/"季k"/"年k": 对应周期K线
               - 多个标的以空格分隔，例如 "证券ETF 白酒ETF"
               - VIX指数：例如 "300vix"（仅支持分时，不支持K线）
-    ''',
+    """,
 )
 async def send_stock_img(bot: Bot, ev: Event):
     content = ev.text.strip().lower()
@@ -601,19 +603,19 @@ async def render_html(market, sector, start_time, end_time):
     if sector == "single-stock":
         if raw_datas:
             fig = await to_multi_fig(raw_datas)
-            _ai_return_single_stock(raw_datas, is_multi=True)   # ← 注入
+            _ai_return_single_stock(raw_datas, is_multi=True)  # ← 注入
         else:
             fig = await to_single_fig(raw_data)
-            _ai_return_single_stock(raw_data)                    # ← 注入
+            _ai_return_single_stock(raw_data)  # ← 注入
     elif sector == "compare-stock":
         fig = await to_compare_fig(raw_datas)
-        _ai_return_compare_stock(raw_datas)                      # ← 注入
+        _ai_return_compare_stock(raw_datas)  # ← 注入
     elif sector and sector.startswith("single-stock-kline"):
         fig = await to_single_fig_kline(raw_data)
-        _ai_return_kline(raw_data, sector)                       # ← 注入
+        _ai_return_kline(raw_data, sector)  # ← 注入
     else:
         fig = await to_fig(raw_data, market, sector, ...)
-        _ai_return_cloudmap(raw_data, market, sector)            # ← 注入
+        _ai_return_cloudmap(raw_data, market, sector)  # ← 注入
 
     # ... 图片生成逻辑 ...
 ```
@@ -733,8 +735,7 @@ def _ai_return_cloudmap(raw_data, market: str, sector=None):
               支持角色昵称，例如 "雷神"、"影"、"小草神"
     """,
 )
-async def get_char_info(bot: Bot, ev: Event):
-    ...
+async def get_char_info(bot: Bot, ev: Event): ...
 ```
 
 ```python
@@ -816,7 +817,7 @@ async def get_fortune(bot: Bot, ev: Event):
 ```python
 # 渲染层注入
 async def render_fortune_image(result: dict):
-    _ai_return_fortune(result)   # 注入
+    _ai_return_fortune(result)  # 注入
     fig = build_fortune_figure(result)
     return await render_image_by_pw(fig)
 
@@ -826,12 +827,7 @@ def _ai_return_fortune(result: dict):
         score = result.get("score", "N/A")
         lucky_color = result.get("lucky_color", "N/A")
         summary = result.get("summary", "")
-        ai_return(
-            f"【今日运势】\n"
-            f"运势指数: {score}/100\n"
-            f"幸运色: {lucky_color}\n"
-            f"运势概述: {summary}"
-        )
+        ai_return(f"【今日运势】\n运势指数: {score}/100\n幸运色: {lucky_color}\n运势概述: {summary}")
     except Exception as e:
         logger.warning(f"[FunPlugin] ai_return 运势数据提取失败: {e}")
 ```

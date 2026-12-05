@@ -33,12 +33,12 @@ register_agent_node(
     AgentNode(
         node_id="my_domain_agent",
         display_name="某域分析代理",
-        prompt=MY_PROMPT,                 # 身份核；交付边界由框架叠加
+        prompt=MY_PROMPT,  # 身份核；交付边界由框架叠加
         when_to_use="一句话：何时派给它",
         match_keywords=["域内词1", "域内词2"],
-        tool_packs=[TASK_BASICS_PACK],    # artifact/state/record/search/web
+        tool_packs=[TASK_BASICS_PACK],  # artifact/state/record/search/web
         tool_names=["my_plugin_tool_a", "my_plugin_tool_b"],
-        boundary_override="",             # 空=默认 DELIVERY_BOUNDARY
+        boundary_override="",  # 空=默认 DELIVERY_BOUNDARY
         source="plugin",
     )
 )
@@ -152,6 +152,7 @@ _PROMPT = """你是「XX 域分析代理」。无人格，只交付可复核结�
 【红线】不编造；数据不足列缺口。
 """
 
+
 def register_my_agents() -> None:
     register_agent_node(
         AgentNode(
@@ -165,6 +166,7 @@ def register_my_agents() -> None:
             source="plugin",
         )
     )
+
 
 register_my_agents()  # 模块 import 即注册
 ```

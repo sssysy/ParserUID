@@ -80,15 +80,16 @@ gsuid_core/plugins/MyPlugin/                 ← 插件根目录（仓库名）
 **内层 `MyPlugin/MyPlugin/__init__.py`**（声明 `Plugins`，触发子模块注册）：
 ```python
 """init"""
+
 from gsuid_core.sv import Plugins
 
 # Plugins 是单例：定义这一整个"插件"的前缀、权限、别名
 # 同名 plugin_name 在框架内只创建一次，所有 SV 自动归属到它。
 Plugins(
     name="MyPlugin",
-    force_prefix=["mp", "我的插件"],   # 强制前缀，用户必须以此开头
-    allow_empty_prefix=False,         # 不允许无前缀触发
-    alias=["my_plugin"],              # 插件别名
+    force_prefix=["mp", "我的插件"],  # 强制前缀，用户必须以此开头
+    allow_empty_prefix=False,  # 不允许无前缀触发
+    alias=["my_plugin"],  # 插件别名
 )
 
 # 若用了 __full__.py 嵌套加载，则不需要手动 import 子模块；
@@ -151,11 +152,11 @@ MAIN_PATH = get_res_path() / "MyPlugin"
 sys.path.append(str(MAIN_PATH))
 
 # 各类持久化路径
-CONFIG_PATH = MAIN_PATH / "config.json"        # 配置（StringConfig 用）
-PLAYER_PATH = MAIN_PATH / "players"            # 用户数据
-RESOURCE_PATH = MAIN_PATH / "resource"         # 远程下载的素材
-CACHE_PATH = MAIN_PATH / "cache"               # 缓存
-CU_BG_PATH = MAIN_PATH / "bg"                  # 自定义背景
+CONFIG_PATH = MAIN_PATH / "config.json"  # 配置（StringConfig 用）
+PLAYER_PATH = MAIN_PATH / "players"  # 用户数据
+RESOURCE_PATH = MAIN_PATH / "resource"  # 远程下载的素材
+CACHE_PATH = MAIN_PATH / "cache"  # 缓存
+CU_BG_PATH = MAIN_PATH / "bg"  # 自定义背景
 
 for p in (PLAYER_PATH, RESOURCE_PATH, CACHE_PATH, CU_BG_PATH):
     p.mkdir(parents=True, exist_ok=True)
@@ -201,8 +202,7 @@ plugins/gscore_mail/
 
 ```python
 # gscore_mail/api/__init__.py
-async def send(*, to: str, subject: str, body: str) -> MailSendResult:
-    ...
+async def send(*, to: str, subject: str, body: str) -> MailSendResult: ...
 ```
 
 不要在 Core 里声明 `MailAPI` / `Protocol`。配置、命令、`@ai_tools` 按普通插件写。
