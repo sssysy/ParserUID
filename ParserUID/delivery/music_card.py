@@ -99,11 +99,11 @@ async def sign_music_card(info: MusicCardInfo) -> str:
         logger.warning(f"[Parser·音乐卡片] 签名响应解析失败 | error_type={type(exc).__name__}")
         raise MusicCardException("QQ 音乐卡片签名响应无效") from exc
 
-    if payload.code != 200:
+    if not 0 <= payload.code <= 200:
         logger.warning(f"[Parser·音乐卡片] 签名服务拒绝请求 | code={payload.code}")
         raise MusicCardException("QQ 音乐卡片签名失败")
 
-    card, signed_json = _extract_signed_card(payload.data)
+    card, signed_json = _extract_signed_card(payload.data, payload.message)
     _validate_card(
         card,
         expected_audio_url=params["url"],
@@ -112,24 +112,33 @@ async def sign_music_card(info: MusicCardInfo) -> str:
     return signed_json
 
 
-def _extract_signed_card(raw_data: msgspec.Raw) -> tuple[_SignedCard, str]:
+def _extract_signed_card(raw_data: msgspec.Raw, message: str) -> tuple[_SignedCard, str]:
     raw_bytes = bytes(raw_data).strip()
-    if not raw_bytes or raw_bytes == b"null":
+    if raw_bytes and raw_bytes != b"null":
+        try:
+            if raw_bytes.startswith(b'"'):
+                signed_json = msgspec.json.decode(raw_bytes, type=str)
+                card = msgspec.json.decode(signed_json, type=_SignedCard)
+            elif raw_bytes.startswith(b"{"):
+                card = msgspec.json.decode(raw_bytes, type=_SignedCard)
+                signed_json = raw_bytes.decode("utf-8")
+            else:
+                raise MusicCardException("QQ 音乐卡片内容无效")
+        except (msgspec.DecodeError, msgspec.ValidationError, UnicodeDecodeError, ValueError) as exc:
+            logger.warning(f"[Parser·音乐卡片] 签名卡片解析失败 | error_type={type(exc).__name__}")
+            raise MusicCardException("QQ 音乐卡片内容无效") from exc
+        return card, signed_json
+
+    fallback_json = message.strip()
+    if not fallback_json:
         logger.warning("[Parser·音乐卡片] 签名服务未返回卡片内容")
         raise MusicCardException("QQ 音乐卡片签名失败")
     try:
-        if raw_bytes.startswith(b'"'):
-            signed_json = msgspec.json.decode(raw_bytes, type=str)
-            card = msgspec.json.decode(signed_json, type=_SignedCard)
-        elif raw_bytes.startswith(b"{"):
-            card = msgspec.json.decode(raw_bytes, type=_SignedCard)
-            signed_json = raw_bytes.decode("utf-8")
-        else:
-            raise MusicCardException("QQ 音乐卡片内容无效")
-    except (msgspec.DecodeError, msgspec.ValidationError, UnicodeDecodeError, ValueError) as exc:
+        card = msgspec.json.decode(fallback_json, type=_SignedCard)
+    except (msgspec.DecodeError, msgspec.ValidationError, ValueError) as exc:
         logger.warning(f"[Parser·音乐卡片] 签名卡片解析失败 | error_type={type(exc).__name__}")
         raise MusicCardException("QQ 音乐卡片内容无效") from exc
-    return card, signed_json
+    return card, fallback_json
 
 
 def _validate_info(info: MusicCardInfo) -> None:
