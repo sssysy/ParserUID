@@ -13,8 +13,6 @@ from gsuid_core.aps import scheduler
 from gsuid_core.logger import logger
 
 from .config import (
-    CACHE_STRATEGY_SIZE,
-    CACHE_STRATEGY_TIME,
     cache_retention_seconds,
     cache_cleanup_strategies,
     cache_cleanup_max_size_bytes,
@@ -126,7 +124,7 @@ def _sync_cleanup(
         )
 
     survivors = entries
-    if trigger == "scheduled" and CACHE_STRATEGY_TIME in strategies and retention_seconds > 0:
+    if trigger == "scheduled" and "按时间" in strategies and retention_seconds > 0:
         time_cutoff = now - retention_seconds
         kept: list[_CacheEntry] = []
         for entry in survivors:
@@ -143,7 +141,7 @@ def _sync_cleanup(
         survivors = kept
 
     total_bytes = sum(entry.size for entry in survivors)
-    if CACHE_STRATEGY_SIZE in strategies and max_size_bytes > 0 and total_bytes > max_size_bytes:
+    if "按大小" in strategies and max_size_bytes > 0 and total_bytes > max_size_bytes:
         survivors.sort(key=lambda item: (item.mtime, str(item.path)))
         for entry in survivors:
             if total_bytes <= max_size_bytes:
@@ -195,7 +193,7 @@ async def run_cache_cleanup(
             temp_max_age_seconds=max(0, temp_max_age_seconds),
             now=timestamp,
         )
-        if CACHE_STRATEGY_SIZE in active_strategies and active_max_size > 0:
+        if "按大小" in active_strategies and active_max_size > 0:
             _last_size_cleanup_monotonic = time.monotonic()
 
     if report.total_removed > 0:
@@ -216,7 +214,7 @@ async def _size_cleanup_worker() -> None:
         remaining = POST_TASK_CLEANUP_COOLDOWN_SECONDS - elapsed
         if _last_size_cleanup_monotonic > 0.0 and remaining > 0.0:
             await asyncio.sleep(remaining)
-        if CACHE_STRATEGY_SIZE not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
+        if "按大小" not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
             break
         await run_cache_cleanup(trigger="post_task")
         if not _pending_size_cleanup:
@@ -237,7 +235,7 @@ def _on_size_cleanup_done(task: asyncio.Task[None]) -> None:
 def schedule_size_cleanup() -> None:
     """任务结束后按 30 秒节流异步触发按大小清理。"""
     global _size_cleanup_task, _pending_size_cleanup
-    if CACHE_STRATEGY_SIZE not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
+    if "按大小" not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
         return
     try:
         loop = asyncio.get_running_loop()

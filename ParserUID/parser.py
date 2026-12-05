@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import html
 import time
+import random
 import asyncio
 import hashlib
 from typing import TYPE_CHECKING, Protocol
@@ -25,6 +26,7 @@ from .config import (
     parser_config,
     trigger_feedback_text,
     trigger_feedback_enabled,
+    onebot_emoji_reaction_ids,
     onebot_emoji_reaction_enabled,
 )
 from .utils.onebot import react_to_trigger_message
@@ -415,13 +417,16 @@ class ParserRuntime:
         if trigger_feedback_enabled():
             await self._send_trigger_feedback(bot, matched.parser.platform.display_name)
         if onebot_emoji_reaction_enabled():
-            reaction_task = asyncio.create_task(
-                react_to_trigger_message(ev),
-                name=f"ParserUID:OneBotUID-Reaction:{matched.keyword}",
-            )
-            self._tasks.add(reaction_task)
-            reaction_task.add_done_callback(self._on_task_done)
-            bot.bot._add_bg_task(reaction_task)
+            emoji_ids = onebot_emoji_reaction_ids()
+            if emoji_ids:
+                emoji_id = random.choice(emoji_ids)
+                reaction_task = asyncio.create_task(
+                    react_to_trigger_message(ev, emoji_id),
+                    name=f"ParserUID:OneBotUID-Reaction:{matched.keyword}",
+                )
+                self._tasks.add(reaction_task)
+                reaction_task.add_done_callback(self._on_task_done)
+                bot.bot._add_bg_task(reaction_task)
 
         task = asyncio.create_task(
             self._run_selected(bot, ev, matched),

@@ -24,105 +24,105 @@ THIRDPARTY_PARSERS_DIR: Final = DATA_DIR / "addons" / "parsers"
 THIRDPARTY_SKINS_DIR: Final = DATA_DIR / "addons" / "skins"
 
 DEFAULT_SKIN_PACK: Final = "default"
+DEFAULT_ONEBOT_EMOJI_ID: Final = "289"
 MAX_CARD_IMAGE_BLOCKS: Final = 9
-CACHE_STRATEGY_SIZE: Final = "按大小"
-CACHE_STRATEGY_TIME: Final = "按时间"
-CACHE_CLEANUP_STRATEGY_OPTIONS: Final[tuple[str, ...]] = (
-    CACHE_STRATEGY_SIZE,
-    CACHE_STRATEGY_TIME,
-)
 
 
 CONFIG_DEFAULT: dict[str, GSC] = {
     "parse_settings_divider": GsDivider(
         title="解析设置",
-        desc="控制链接识别、触发反馈、解析限制与代理。",
+        desc="",
         data="解析设置",
     ),
     "parse_replies": GsBoolConfig(
         title="解析引用内容",
-        desc="开启后，当前消息没有链接时扫描被引用消息的正文和分享卡片。",
+        desc="开启后会解析引用消息中存在的链接",
         data=True,
     ),
     "onebot_emoji_reaction": GsBoolConfig(
         title="对 OneBotUID 触发解析时启用贴表情",
-        desc="仅在通过 [OneBotUID](https://github.com/xiowo/OneBotUID) 连接至 GsCore 时生效；解析命中后对触发消息贴睁眼表情，未安装 OneBotUID 时自动跳过。",
+        desc="仅在通过 [OneBotUID](https://github.com/xiowo/OneBotUID) 连接至 GsCore 时生效；解析命中后对触发消息贴表情，未安装 OneBotUID 时自动跳过。",
         data=False,
+    ),
+    "onebot_emoji_reaction_ids": GsListStrConfig(
+        title="贴表情 ID 列表",
+        desc="填写QQ 表情数字 ID，有多个时随机抽取一个",
+        data=[DEFAULT_ONEBOT_EMOJI_ID],
     ),
     "send_trigger_feedback": GsBoolConfig(
         title="解析触发文字反馈",
-        desc="开启后，解析链接命中并进入后台解析时，发送文字反馈。",
+        desc="开启后解析触发时发送设置的文本",
         data=False,
     ),
     "trigger_feedback_text": GsStrConfig(
         title="解析触发反馈文本",
         desc="发送触发反馈时使用；{} 会替换为解析器的平台名称。",
-        data="识别 | {}",
+        data="识别: {} | 正在解析...",
     ),
     "task_timeout_seconds": GsIntConfig(
-        title="任务超时时间",
-        desc="从任务开始到发送结束的总时限，单位秒；最小生效值为 1。",
+        title="任务超时时间 (秒)",
+        desc="超时将主动结束解析",
         data=180,
     ),
     "max_file_size_mb": GsIntConfig(
-        title="文件大小上限",
-        desc="单个媒体文件的下载上限，单位 MB；最小生效值为 1。",
+        title="文件大小上限 (MB)",
+        desc="单个媒体文件的下载大小上限，超过将跳过解析",
         data=100,
     ),
     "max_video_duration_minutes": GsIntConfig(
-        title="视频时长上限",
-        desc="单个视频的最大时长，单位分钟；最小生效值为 1。",
+        title="视频时长上限 (分钟)",
+        desc="单个视频的最大时长，超过将跳过解析",
         data=30,
     ),
     "max_audio_duration_minutes": GsIntConfig(
-        title="音频时长上限",
-        desc="单个音频的最大时长，单位分钟；最小生效值为 1。",
+        title="音频时长上限 (分钟)",
+        desc="单个音频的最大时长，超过将跳过解析",
         data=20,
     ),
     "debounce_seconds": GsIntConfig(
-        title="防抖秒数",
-        desc="同一会话重复链接的忽略时长；0 表示关闭防抖。",
+        title="防抖时长 (秒)",
+        desc="指定时间内反复触发同链接解析将自动忽略，设置为 0 则关闭该功能",
         data=300,
     ),
     "proxy_url": GsStrConfig(
         title="代理地址",
-        desc="供启用“使用代理”的解析器共用，例如 http://127.0.0.1:7890；留空表示直连。",
+        desc="如 http://127.0.0.1:7890。配置后记得在对应解析器中开启代理开关！",
         data="",
         regex=r"^(|https?://[^\s]+)$",
     ),
     "send_settings_divider": GsDivider(
         title="发送设置",
-        desc="控制预览卡片、解析结果、音乐发送与渲染字体。",
+        desc="",
         data="发送设置",
     ),
     "send_render_preview": GsBoolConfig(
-        title="发送渲染预览卡片",
-        desc="关闭后，解析器调用 send_info() 时不再渲染和发送预览卡片。",
+        title="发送预览卡片",
+        desc="关闭后将不发送预览卡片 (独立开关，不影响解析结果发送)",
         data=True,
     ),
     "compress_large_render": GsBoolConfig(
-        title="渲染图过大进行压缩",
-        desc="开启后，渲染图超过 2 MB 时转换为 JPEG。",
+        title="预览图过大进行压缩",
+        desc="开启后，渲染图超过 2 MB 时转换为 JPEG",
         data=False,
     ),
     "send_parse_result": GsBoolConfig(
         title="发送解析结果",
-        desc="关闭后，解析器调用 result() 时丢弃解析结果，不再发送媒体内容。",
+        desc="关闭后将不会进行正文内容解析 (独立开关，不影响预览卡片发送)",
         data=True,
     ),
     "send_music_as_voice": GsBoolConfig(
         title="音乐解析发送语音",
-        desc="开启后音乐解析结果以语音发送；关闭后以文件发送。",
+        desc="开启后将在音乐解析结果增加语音发送",
         data=True,
     ),
     "send_qq_music_card": GsBoolConfig(
-        title="启用 QQ 音乐卡片发送",
-        desc="仅限 OneBotUID 适配器连接可用",
+        title="QQ 音乐卡片发送",
+        desc="仅限 OneBotUID 适配器连接可用，开启后将在音乐解析结果增加卡片发送",
         data=False,
     ),
     "node_threshold": GsIntConfig(
         title="合并转发阈值",
-        desc="结果内容达到该数量时尝试合并转发，默认 3。",
+        desc="结果内容达到该数量时尝试合并转发",
         data=3,
     ),
     "render_font_families": GsListStrConfig(
@@ -132,23 +132,23 @@ CONFIG_DEFAULT: dict[str, GSC] = {
     ),
     "cache_settings_divider": GsDivider(
         title="缓存设置",
-        desc="控制下载与渲染缓存的清理策略与阈值。",
+        desc="",
         data="缓存设置",
     ),
     "cache_cleanup_strategies": GsListStrConfig(
         title="缓存清理策略",
-        desc="可同时选择多种策略，任一策略触发即执行清理；留空表示不自动清理。",
-        data=[CACHE_STRATEGY_SIZE, CACHE_STRATEGY_TIME],
-        options=list(CACHE_CLEANUP_STRATEGY_OPTIONS),
+        desc="可多选，不选将不进行清理任务",
+        data=["按大小", "按时间"],
+        options=["按大小", "按时间"],
     ),
     "cache_retention_hours": GsIntConfig(
-        title="缓存保留时长",
-        desc="按时间清理时的缓存保留时长，单位小时；默认 1，0 表示不按时间清理。",
+        title="缓存保留时长 (小时)",
+        desc="按时间清理时的缓存保留时长",
         data=1,
     ),
     "cache_cleanup_max_size_mb": GsIntConfig(
-        title="触发清理大小",
-        desc="按大小清理时的缓存大小上限，单位 MB；默认 2048，0 表示不按大小清理。",
+        title="触发清理大小 (MB)",
+        desc="按大小清理时的缓存大小上限",
         data=2048,
     ),
 }
@@ -304,6 +304,19 @@ def onebot_emoji_reaction_enabled() -> bool:
     return bool(parser_config.get_config("onebot_emoji_reaction").data)
 
 
+def onebot_emoji_reaction_ids() -> tuple[str, ...]:
+    """返回配置中的有效 OneBot 表情数字 ID 列表，保留重复项。"""
+    item = parser_config.get_config("onebot_emoji_reaction_ids")
+    if not isinstance(item, GsListStrConfig):
+        return ()
+    emoji_ids: list[str] = []
+    for raw in item.data:
+        emoji_id = raw.strip()
+        if emoji_id and emoji_id.isascii() and emoji_id.isdigit():
+            emoji_ids.append(emoji_id)
+    return tuple(emoji_ids)
+
+
 def max_file_size_bytes() -> int:
     """返回单文件下载上限，单位字节。"""
     megabytes = max(1, int(parser_config.get_config("max_file_size_mb").data))
@@ -330,7 +343,7 @@ def cache_cleanup_strategies() -> tuple[str, ...]:
     selected: list[str] = []
     for raw in item.data:
         strategy = raw.strip()
-        if strategy in CACHE_CLEANUP_STRATEGY_OPTIONS and strategy not in selected:
+        if strategy in ("按大小", "按时间") and strategy not in selected:
             selected.append(strategy)
     return tuple(selected)
 

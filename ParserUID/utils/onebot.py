@@ -12,7 +12,7 @@ _ONEBOT_API_MODULES = (
     "plugins.OneBotUID.api",
     "gsuid_core.plugins.OneBotUID.api",
 )
-_ONEBOT_EMOJI_ID = "289"
+_DEFAULT_ONEBOT_EMOJI_ID = "289"
 _ONEBOT_CALL_TIMEOUT = 5.0
 _ONEBOT_SEND_TIMEOUT = 20.0
 
@@ -98,9 +98,13 @@ async def send_music_card(ev: Event, signed_json: str) -> bool:
     return True
 
 
-async def react_to_trigger_message(ev: Event) -> bool:
-    """通过 OneBotUID 对触发解析的消息贴睁眼表情。"""
-    if not ev.msg_id:
+async def react_to_trigger_message(
+    ev: Event,
+    emoji_id: str = _DEFAULT_ONEBOT_EMOJI_ID,
+) -> bool:
+    """通过 OneBotUID 对触发解析的消息贴指定表情。"""
+    normalized_emoji_id = emoji_id.strip()
+    if not ev.msg_id or not (normalized_emoji_id.isascii() and normalized_emoji_id.isdigit()):
         return False
 
     api = _load_onebot_api()
@@ -110,7 +114,7 @@ async def react_to_trigger_message(ev: Event) -> bool:
 
     params: _EmojiLikeParams = {
         "message_id": ev.msg_id,
-        "emoji_id": _ONEBOT_EMOJI_ID,
+        "emoji_id": normalized_emoji_id,
         "set": True,
     }
     try:
@@ -127,7 +131,7 @@ async def react_to_trigger_message(ev: Event) -> bool:
         logger.warning(f"[Parser·贴表情] 贴表情失败 | error_type={type(exc).__name__}")
         return False
 
-    logger.debug("[Parser·贴表情] 已请求 OneBotUID 贴睁眼表情")
+    logger.debug(f"[Parser·贴表情] 已请求 OneBotUID 贴表情 | emoji_id={normalized_emoji_id}")
     return True
 
 
