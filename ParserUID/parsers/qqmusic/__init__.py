@@ -25,7 +25,7 @@ from .auth import (
     saved_credential_description,
 )
 from .parser import QQMusicParser
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
 
 PARSER = QQMusicParser
 

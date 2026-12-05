@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .models import JmCommentEntity, JmCommentReplyEntity
-from ...utils.utils import format_num
 from ...render.models import Comment, CommentReply
+from ...core.text_utils import format_num
 
 
 def comment_limit(value: object) -> int:

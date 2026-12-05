@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
-from ...utils.utils import format_num
 from ...render.models import Metric
+from ...core.text_utils import format_num
 
 Segment = tuple[Literal["text", "image", "live"], str, str]
 

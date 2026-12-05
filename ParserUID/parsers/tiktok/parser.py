@@ -28,12 +28,11 @@ from .models import (
     video_candidates,
     trusted_media_url,
 )
-from ...config import card_image_limit
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, ContentItem
+from ...render.blocks import build_image_blocks
 from ...render.models import Metric, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 TIKTOK_HEADERS = {
     "Origin": "https://www.tiktok.com",
@@ -423,4 +422,4 @@ class TikTokParser(BaseParser):
         """TikTok 图文帖的图片按原顺序进入卡片，视频作品不重复渲染封面。"""
         if has_video:
             return ()
-        return build_image_blocks(image_urls(info.images), limit=card_image_limit())
+        return build_image_blocks(image_urls(info.images), limit=MAX_CARD_IMAGE_BLOCKS)

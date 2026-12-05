@@ -16,11 +16,10 @@ from .content import (
     normalize_media_url,
 )
 from .request import TiebaClient
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.blocks import build_card_blocks
 from ...render.models import Comment, CardBlock, CommentReply
-from ...utils.helpers import build_card_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 _REFERER = "https://tieba.baidu.com/"
 

@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse, urlencode
 import httpx
 
 from .content import is_blocked_page, extract_guest_js
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 
 @dataclass(slots=True)

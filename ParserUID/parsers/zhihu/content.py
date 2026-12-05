@@ -7,8 +7,7 @@ from urllib.parse import urljoin
 from bs4 import Tag, BeautifulSoup
 from bs4.element import NavigableString
 
-from ...sender import ContentItem
-from ...utils.models import TextContent
+from ...core.models import ContentItem, TextContent
 
 _BLOCK_TAGS = frozenset(
     {

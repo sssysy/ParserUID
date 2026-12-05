@@ -24,12 +24,11 @@ from .media import (
     unwrap_entries,
     format_selector,
 )
-from ...config import card_image_limit
-from ...sender import ContentItem
-from ...utils.models import Platform, VideoContent
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, ContentItem, VideoContent
+from ...render.blocks import build_image_blocks
 from ...render.models import ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException, DownloadException
+from ...core.exceptions import ParseException, DownloadException
 
 COOKIE_DOMAIN = ".instagram.com"
 
@@ -208,7 +207,7 @@ class InstagramParser(BaseParser):
     def _image_blocks(self, post: InstagramPost) -> tuple[ImageBlock, ...]:
         """轮播图文按原顺序进入卡片，视频条目不参与图文卡片。"""
         urls = [media.url for media in post.medias if media.kind == "image" and media.url]
-        return build_image_blocks(urls, limit=card_image_limit())
+        return build_image_blocks(urls, limit=MAX_CARD_IMAGE_BLOCKS)
 
     def _media_contents(self, post: InstagramPost) -> list[ContentItem]:
         contents: list[ContentItem] = []

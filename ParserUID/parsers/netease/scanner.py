@@ -13,7 +13,7 @@ from gsuid_core.segment import MessageSegment
 
 from .auth import QrSession, poll_qr_login, build_qr_image, create_qr_session, remove_credential
 from .parser import NeteaseParser
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
 
 _login_lock = asyncio.Lock()
 _login_tasks: set[asyncio.Task[None]] = set()

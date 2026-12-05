@@ -11,8 +11,8 @@ from collections.abc import Iterator
 
 from PIL import Image, ImageFilter
 
-from ...utils.helpers import write_pdf_pages
-from ...utils.exceptions import ParseException
+from ...media.pdf import write_pdf_pages
+from ...core.exceptions import ParseException
 
 
 def clean_html(text: str) -> str:

@@ -18,9 +18,9 @@ from .models import (
     CoolapkFeedPage,
     CoolapkReplyPage,
 )
-from ...utils.utils import format_num
 from ...render.models import Comment, CommentReply
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
+from ...core.text_utils import format_num
 
 _NEXT_DATA_RE = re.compile(
     r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>\s*(.*?)\s*</script>',

@@ -21,7 +21,7 @@ from .crypto import (
     aes_encrypt_random_key,
 )
 from .request import KugouRequest, request_json
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 DEVICE_URL = "https://userservice.kugou.com"
 LOGIN_TOKEN_URL = "https://login.user.kugou.com"

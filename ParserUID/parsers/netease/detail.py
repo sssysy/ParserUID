@@ -14,7 +14,7 @@ from .models import (
 )
 from .request import NeteaseClient
 from ...render.models import Author, Metric
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 _artist_avatar_cache: dict[int, str] = {}
 

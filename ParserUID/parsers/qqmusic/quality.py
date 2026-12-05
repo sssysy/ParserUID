@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from .client import QqMusicClient
 from .models import QqFile, QqTrack, QqCredential, QqMidUrlInfo
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 QualityKey = Literal[
     "auto",

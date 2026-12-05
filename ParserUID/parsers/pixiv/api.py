@@ -8,7 +8,7 @@ import asyncio
 
 import httpx
 
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 PIXIV_BASE = "https://www.pixiv.net"
 PIXIV_API_HEADERS: dict[str, str] = {

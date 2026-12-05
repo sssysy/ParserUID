@@ -9,7 +9,7 @@ from gsuid_core.logger import logger
 
 from .client import QqMusicClient
 from .models import QqTrack, QqCredential
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 
 async def fetch_lyric(

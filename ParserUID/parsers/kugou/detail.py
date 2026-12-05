@@ -15,7 +15,7 @@ from .models import (
     KugouPlayInfo,
 )
 from .request import KugouRequest
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 SONG_INFO_URL = "https://m.kugou.com/app/i/getSongInfo.php"
 MOBILE_UA = (

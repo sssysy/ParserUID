@@ -28,10 +28,9 @@ from .models import (
     select_video,
     select_live_photo_stream,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.models import Platform, ContentItem
+from ...render.blocks import build_image_blocks
+from ...core.exceptions import ParseException
 
 INITIAL_STATE_RE = re.compile(
     r"window\.__INITIAL_STATE__\s*=\s*(.*?)</script>",

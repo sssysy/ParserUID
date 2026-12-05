@@ -9,7 +9,7 @@ from gsuid_core.server import on_core_shutdown
 
 from .parser import NeteaseParser
 from .scanner import logout, start_login, cancel_login_tasks
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
 
 PARSER = NeteaseParser
 

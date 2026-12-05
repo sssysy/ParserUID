@@ -19,7 +19,7 @@ from .models import (
     PrivilegeResult,
 )
 from .request import KugouRequest, payload_int, payload_str, request_json
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 UPSTREAM_QUALITIES = (
     "128",

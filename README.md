@@ -5,7 +5,7 @@
     <img src="ICON.png" width="256" height="256" alt="ParserUID">
   </a>
 </p>
-<h1 align="center">ParserUID 0.1.0</h1>
+<h1 align="center">ParserUID 0.2.0</h1>
 <h4 align="center">基于 gsuid_core 的多平台聚合解析插件</h4>
 
 <p align="center">
@@ -50,7 +50,8 @@
 | JMComic | ✅ | 🚫 | 🚫 | ✅ | |
 | Pixiv | ✅ | 🚫 | 🚫 | ❌ | |
 | Iwara | ✅ | ✅ | 🚫 | ❌ | |
-| 磁力链接 | ✅ | 🚫 | 🚫 | 🚫 | |
+| 磁力链接 | ✅ | 🚫 | 🚫 | 🚫 | 仅解析磁力预览图 |
+| Github | ✅ | 🚫 | 🚫 | ✅ | 不会解析 Release |
 | 网易云音乐 | 🚫 | 🚫 | ✅ | ❌ | 请使用`psr网易云登录`命令登录 |
 | QQ音乐 | 🚫 | 🚫 | ✅ | ❌ | 请使用`psrQQ音乐登录`命令登录 |
 | 酷狗音乐 | 🚫 | 🚫 | ✅ | ❌ | 请使用`psr酷狗登录`命令登录 |

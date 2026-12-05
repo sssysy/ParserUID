@@ -23,13 +23,12 @@ from .models import (
     comment_limit,
     decode_comments,
 )
-from ...config import card_image_limit
-from ...sender import ContentItem
-from ...utils.utils import format_num
-from ...utils.models import Platform, MediaContent
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, ContentItem, MediaContent
+from ...render.blocks import build_image_blocks
 from ...render.models import Metric, Comment, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
+from ...core.text_utils import format_num
 
 
 class DouYinParser(BaseParser):
@@ -457,7 +456,7 @@ class DouYinParser(BaseParser):
         if aweme.images is None:
             return ()
         urls = [image.url_list[0] for image in aweme.images if image.clip_type in (2, 5, None) and image.url_list]
-        return build_image_blocks(urls, limit=card_image_limit())
+        return build_image_blocks(urls, limit=MAX_CARD_IMAGE_BLOCKS)
 
     async def _fetch_comments(self, aweme_id: str) -> list[Comment]:
         if not self.config.get_bool("include_comments", False):

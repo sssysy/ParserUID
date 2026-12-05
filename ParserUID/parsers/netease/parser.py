@@ -5,20 +5,18 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 from pathlib import Path
-from collections.abc import Sequence
 
 import msgspec
 
-from ..base import BaseParser, handle
+from ..base import BaseParser, HandlerResult, handle
 from .media import resolve_audio
 from .types import QualityLevel, normalize_level
 from .detail import fetch_song
 from .models import SongLyricResponse
 from .request import NeteaseClient
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, MusicCardInfo
+from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan
 
 MEDIA_HEADERS = {
     "Referer": "https://music.163.com/",
@@ -36,19 +34,19 @@ class NeteaseParser(BaseParser):
 
     @handle("163cn.tv", r"https?://[^\s]*163cn\.tv/[A-Za-z0-9]+")
     @handle("163.lu", r"https?://[^\s]*163\.lu/[A-Za-z0-9]+")
-    async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         return await self.parse_with_redirect(searched.group(0), headers=MEDIA_HEADERS)
 
     @handle("y.music.163.com", SONG_PATTERN)
     @handle("music.163.com", SONG_PATTERN)
-    async def _parse_song(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_song(self, searched: re.Match[str]) -> DeliveryPlan:
         groups = searched.groupdict()
         song_id = groups["path_id"] or groups["query_id"]
         if not song_id:
             raise ParseException("无效的网易云歌曲链接")
         return await self._parse_song_id(song_id)
 
-    async def _parse_song_id(self, song_id: str) -> Sequence[ContentItem]:
+    async def _parse_song_id(self, song_id: str) -> DeliveryPlan:
         client = await self.get_client()
         netease = NeteaseClient(client)
         song = await fetch_song(netease, song_id)
@@ -67,19 +65,19 @@ class NeteaseParser(BaseParser):
         item = self.create_audio_content(
             loader=load_audio,
             duration=song.duration,
-            music_card=MusicCardInfo(
-                audio_url=audio.url,
-                source_url=song.source_url,
-                title=song.title,
-                artist=song.author.name,
-                cover_url=song.cover_url or "",
-            ),
+        )
+        music_card = MusicCardInfo(
+            audio_url=audio.url,
+            source_url=song.source_url,
+            title=song.title,
+            artist=song.author.name,
+            cover_url=song.cover_url or "",
         )
         trial_note = f" | 试听: {audio.trial_seconds} 秒" if audio.trial_seconds > 0 else ""
         extra = f"音质: {audio.display_quality} | 格式: {audio.extension} | 时长: {song.duration_text}{trial_note}"
         if song.album:
             extra = f"{extra} | 专辑: {song.album}"
-        await self.send_info(
+        card = self.build_card(
             title=song.title,
             card_type="common",
             author=song.author,
@@ -88,10 +86,10 @@ class NeteaseParser(BaseParser):
             metrics=song.metrics,
             extra_info=extra,
         )
-        contents: list[ContentItem] = [item]
-        if lyric:
-            contents.append(self.create_lyric_content(lyric))
-        return self.result(contents)
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(item, music_card=music_card, lyric=lyric),
+        )
 
     def _quality_preference(self) -> QualityLevel:
         raw = self.get_config_value("quality").strip()
