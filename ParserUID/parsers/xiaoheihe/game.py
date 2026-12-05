@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 
 from .content import clean_text, normalize_media_url
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 
 @dataclass(frozen=True, slots=True)

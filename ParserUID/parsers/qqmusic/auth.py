@@ -19,7 +19,7 @@ from gsuid_core.data_store import get_res_path
 from .sign import hash33
 from .client import WEB_UA, QqMusicClient
 from .models import QqCredential, QqStoredCredential, QqStoredCredentialData
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
 
 COOKIE_FILE: Final = get_res_path("ParserUID") / "cookies" / "qqmusic_credential.json"
 QQ_QR_URL: Final = "https://ssl.ptlogin2.qq.com/ptqrshow"

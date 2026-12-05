@@ -9,10 +9,9 @@ from collections.abc import Sequence
 from ..base import BaseParser, handle
 from .content import parse_post_html
 from .request import NgaRequest
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
-from ...utils.helpers import build_card_blocks
-from ...utils.exceptions import ParseException
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.blocks import build_card_blocks
+from ...core.exceptions import ParseException
 
 
 class NGAParser(BaseParser):

@@ -1,5 +1,8 @@
+"""渲染器平台无关数据模型定义。"""
+
 from __future__ import annotations
 
+from typing import Literal
 from pathlib import Path
 from dataclasses import field, dataclass
 from collections.abc import Mapping, Sequence
@@ -92,12 +95,12 @@ class CustomTemplateAsset:
 
 
 @dataclass(frozen=True, slots=True)
-class CustomTemplatePayload:
+class CustomTemplatePayload[T]:
     """解析器自带 Jinja 模板的安全渲染载荷。"""
 
     template_dir: Path
     template_name: str
-    data: object
+    data: T
     assets: tuple[CustomTemplateAsset, ...] = ()
     fade_bottom: bool = False
     footer: str = "Create by GsCore & Power by ParserUID"
@@ -125,8 +128,8 @@ class PreviewCard:
     repost: PreviewCard | None = None
     video_duration: str | None = None
     video_quality: str | None = None
-    card_type: str = "common"
-    custom_template: CustomTemplatePayload | None = None
+    card_type: Literal["common", "video"] = "common"
+    custom_template: CustomTemplatePayload[object] | None = None
 
     @property
     def is_video(self) -> bool:

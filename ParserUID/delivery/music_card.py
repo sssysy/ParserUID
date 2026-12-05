@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
@@ -11,23 +10,9 @@ from msgspec import Struct, field
 
 from gsuid_core.logger import logger
 
-from ..config import proxy_url
-from .exceptions import MusicCardException
-
-MUSIC_CARD_ENDPOINT = "https://itapi.top/api/QQMusicJSONArk"
-_MAX_RESPONSE_BYTES = 1024 * 1024
-_REQUEST_TIMEOUT = 20.0
-
-
-@dataclass(frozen=True, slots=True)
-class MusicCardInfo:
-    """签名 QQ 音乐卡片所需的稳定歌曲信息。"""
-
-    audio_url: str
-    source_url: str
-    title: str
-    artist: str
-    cover_url: str = ""
+from ..core.config import proxy_url
+from ..core.models import MusicCardInfo
+from ..core.exceptions import MusicCardException
 
 
 class _CardConfig(Struct, frozen=True):
@@ -72,11 +57,11 @@ async def sign_music_card(info: MusicCardInfo) -> str:
 
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_REQUEST_TIMEOUT, connect=10.0),
+            timeout=httpx.Timeout(20.0, connect=10.0),
             follow_redirects=False,
             proxy=proxy_url(),
         ) as client:
-            response = await client.get(MUSIC_CARD_ENDPOINT, params=params)
+            response = await client.get("https://itapi.top/api/QQMusicJSONArk", params=params)
     except (httpx.HTTPError, OSError, TimeoutError) as exc:
         logger.warning(f"[Parser·音乐卡片] 签名请求失败 | error_type={type(exc).__name__}")
         raise MusicCardException("QQ 音乐卡片签名服务不可用") from exc
@@ -84,7 +69,7 @@ async def sign_music_card(info: MusicCardInfo) -> str:
     if response.status_code != 200:
         logger.warning(f"[Parser·音乐卡片] 签名服务状态异常 | status={response.status_code}")
         raise MusicCardException("QQ 音乐卡片签名服务返回错误")
-    if len(response.content) > _MAX_RESPONSE_BYTES:
+    if len(response.content) > 1024 * 1024:
         logger.warning("[Parser·音乐卡片] 签名响应超过大小限制")
         raise MusicCardException("QQ 音乐卡片签名响应过大")
 

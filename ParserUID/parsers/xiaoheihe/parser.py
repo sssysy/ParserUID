@@ -15,10 +15,9 @@ from .game import (
 from ..base import BaseParser, handle
 from .content import PostContent, build_post_content
 from .request import XiaoheiheClient
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
-from ...utils.helpers import build_card_blocks, build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.blocks import build_card_blocks, build_image_blocks
+from ...core.exceptions import ParseException
 
 
 class XiaoheiheParser(BaseParser):
@@ -221,7 +220,7 @@ class XiaoheiheParser(BaseParser):
             async def load_video():
                 return await self.downloader.download_with_ytdlp(url, proxy=self.proxy)
 
-            from ...utils.models import VideoContent
+            from ...core.models import VideoContent
 
             return VideoContent(None, load_video)
         return self.create_video_content(

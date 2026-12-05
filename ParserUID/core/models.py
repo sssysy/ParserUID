@@ -3,19 +3,76 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Literal
+from typing import Literal, Protocol, TypeAlias, runtime_checkable
 from pathlib import Path
 from dataclasses import dataclass
 from collections.abc import Callable, Awaitable
 
-from ..sender import MediaKind, ContentItem, ResultSummary
-from .music_card import MusicCardInfo
-from ..render.models import (
-    PreviewCard,
-)
-
+MediaKind: TypeAlias = Literal["image", "video", "audio", "file"]
+ContentKind: TypeAlias = Literal["text", "image", "video", "audio", "file"]
 PathLoader = Callable[[], Awaitable[Path]]
-Description = PreviewCard
+
+
+@dataclass(frozen=True, slots=True)
+class MusicCardInfo:
+    """签名 QQ 音乐卡片所需的稳定歌曲信息。"""
+
+    audio_url: str
+    source_url: str
+    title: str
+    artist: str
+    cover_url: str = ""
+
+
+@runtime_checkable
+class ContentProtocol(Protocol):
+    def kind(self) -> ContentKind: ...
+
+
+@runtime_checkable
+class TextContentProtocol(ContentProtocol, Protocol):
+    def kind(self) -> Literal["text"]: ...
+
+    def text(self) -> str: ...
+
+
+@runtime_checkable
+class MediaContentProtocol(ContentProtocol, Protocol):
+    def kind(self) -> MediaKind: ...
+
+    async def path(self) -> Path: ...
+
+    @property
+    def duration(self) -> float: ...
+
+
+@runtime_checkable
+class NamedMediaProtocol(Protocol):
+    name: str | None
+
+
+@runtime_checkable
+class MusicCardContentProtocol(Protocol):
+    music_card: MusicCardInfo | None
+
+
+@runtime_checkable
+class LyricContentProtocol(TextContentProtocol, Protocol):
+    @property
+    def is_lyric(self) -> Literal[True]: ...
+
+
+ContentItem: TypeAlias = TextContentProtocol | MediaContentProtocol
+
+
+@dataclass(frozen=True, slots=True)
+class ResultSummary:
+    """纯文字回退所需的公共描述字段。"""
+
+    title: str = ""
+    author: str = ""
+    text: str = ""
+    source_url: str = ""
 
 
 async def _call_loader(loader: PathLoader) -> Path:
@@ -90,10 +147,6 @@ class MediaContent:
             raise RuntimeError("异步加载器未能返回有效的本地文件路径")
         return self._path
 
-    async def get_path(self) -> Path:
-        """兼容原解析器代码习惯的方法别名。"""
-        return await self.path()
-
     @property
     def duration(self) -> float:
         """返回媒体时长；未知时为 0。"""
@@ -129,9 +182,6 @@ class VideoContent(MediaContent):
     @property
     def duration(self) -> float:
         return self._duration
-
-    async def get_cover_path(self) -> Path | None:
-        return self.cover
 
 
 class AudioContent(MediaContent):
@@ -200,9 +250,6 @@ class LivePhotoContent(MediaContent):
     def duration(self) -> float:
         return self._duration
 
-    async def get_image_path(self) -> Path | None:
-        return self.image_path
-
 
 class DynamicContent(MediaContent):
     """动态图文/动图媒体内容项。"""
@@ -219,29 +266,3 @@ class DynamicContent(MediaContent):
 
     def kind(self) -> Literal["video"]:
         return "video"
-
-
-@dataclass(slots=True)
-class VideoMeta:
-    """视频卡片展示元数据。"""
-
-    cover: Path | None = None
-    duration: float = 0.0
-    quality: str | None = None
-    resolution: str | None = None
-
-    @property
-    def display_duration(self) -> str | None:
-        if self.duration <= 0:
-            return None
-        minutes = int(self.duration) // 60
-        seconds = int(self.duration) % 60
-        return f"{minutes:02d}:{seconds:02d}"
-
-
-@dataclass(frozen=True, slots=True)
-class ParseResult:
-    """有序内容列表和可选的发送摘要。"""
-
-    contents: tuple[ContentItem, ...]
-    summary: ResultSummary | None = None

@@ -6,8 +6,8 @@ import msgspec
 from msgspec import Struct, field as msfield
 
 from .utils import metric_icon
-from ...utils.utils import format_num
 from ...render.models import Metric
+from ...core.text_utils import format_num
 
 
 class BiliUserLikes(Struct):

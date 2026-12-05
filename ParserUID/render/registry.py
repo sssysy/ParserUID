@@ -3,36 +3,29 @@
 from __future__ import annotations
 
 import re
-import json
 from typing import Final, Literal, TypeAlias
 from pathlib import Path
 from dataclasses import field, dataclass
 from collections.abc import Mapping
 
+import msgspec
+
 from gsuid_core.logger import logger
 
-from ..config import THIRDPARTY_SKINS_DIR
+from ..core.paths import BUILTIN_SKINS_DIR, THIRDPARTY_SKINS_DIR
 
-BUILTIN_SKIN_DIR: Final = Path(__file__).resolve().parent / "pack"
 DEFAULT_METRIC_COLOR: Final = "#94a3b8"
-_SKIN_NAME_ALLOWED: Final = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 _COLOR_RE: Final = re.compile(r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$|^rgba?\([^()]+\)$")
 
-
-def is_safe_metric_color(value: str) -> bool:
-    """只接受有限的 CSS 颜色形式，避免模板注入。"""
-    return bool(_COLOR_RE.fullmatch(value.strip()))
-
-
-def metric_color_for(manifest: SkinManifest, template_name: str) -> str:
-    """按实际渲染模板取指标颜色，缺少时回退到 default。"""
-    color = manifest.metric_colors.get(template_name)
-    if color is None:
-        color = manifest.metric_colors.get(manifest.templates["default"])
-    return color if color is not None and is_safe_metric_color(color) else DEFAULT_METRIC_COLOR
-
-
 SkinSource: TypeAlias = Literal["builtin", "thirdparty"]
+
+
+class _RawSkinManifest(msgspec.Struct, forbid_unknown_fields=False):
+    name: str = ""
+    display_name: str = ""
+    version: str = ""
+    templates: dict[str, str] = msgspec.field(default_factory=dict)
+    metric_colors: dict[str, str] = msgspec.field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +49,23 @@ class SkinPackage:
     manifest: SkinManifest
 
 
+def is_safe_metric_color(value: str) -> bool:
+    """只接受有限的 CSS 颜色形式，避免模板注入。"""
+    return bool(_COLOR_RE.fullmatch(value.strip()))
+
+
+def metric_color_for(manifest: SkinManifest, template_name: str) -> str:
+    """按实际渲染模板取指标颜色，缺少时回退到 default。"""
+    color: str | None = None
+    if template_name in manifest.metric_colors:
+        color = manifest.metric_colors[template_name]
+    else:
+        default_template = manifest.templates["default"]
+        if default_template in manifest.metric_colors:
+            color = manifest.metric_colors[default_template]
+    return color if color is not None and is_safe_metric_color(color) else DEFAULT_METRIC_COLOR
+
+
 def get_thirdparty_skins_dir() -> Path:
     """返回第三方皮肤数据根目录并确保其存在。"""
     path = THIRDPARTY_SKINS_DIR
@@ -65,28 +75,20 @@ def get_thirdparty_skins_dir() -> Path:
 
 def skin_name_is_safe(skin_name: str) -> bool:
     """只允许简单目录名，拒绝路径分隔符和上级目录。"""
-    return bool(skin_name) and all(char in _SKIN_NAME_ALLOWED for char in skin_name)
+    allowed = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+    return bool(skin_name) and all(char in allowed for char in skin_name)
 
 
-def _manifest_string(raw: Mapping[str, object], key: str) -> str:
-    if key not in raw:
-        raise ValueError(f"皮肤 manifest 缺少字段：{key}")
-    value = raw[key]
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"皮肤 manifest 字段必须是字符串：{key}")
-    return value.strip()
+def _require_non_empty(value: str, key: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"皮肤 manifest 字段必须是非空字符串：{key}")
+    return cleaned
 
 
-def _manifest_templates(raw: Mapping[str, object]) -> Mapping[str, str]:
-    if "templates" not in raw:
-        raise ValueError("皮肤 manifest 缺少 templates")
-    value = raw["templates"]
-    if not isinstance(value, dict):
-        raise ValueError("皮肤 manifest 的 templates 必须是对象")
+def _validate_templates(raw_templates: Mapping[str, str]) -> dict[str, str]:
     templates: dict[str, str] = {}
-    for kind, template_name in value.items():
-        if not isinstance(kind, str) or not isinstance(template_name, str):
-            raise ValueError("皮肤 templates 的键和值必须是字符串")
+    for kind, template_name in raw_templates.items():
         relative = Path(template_name)
         if (
             not template_name
@@ -102,14 +104,9 @@ def _manifest_templates(raw: Mapping[str, object]) -> Mapping[str, str]:
     return templates
 
 
-def _manifest_metric_colors(raw: Mapping[str, object]) -> Mapping[str, str]:
-    value = raw.get("metric_colors", {})
-    if not isinstance(value, dict):
-        raise ValueError("皮肤 manifest 的 metric_colors 必须是对象")
+def _validate_metric_colors(raw_colors: Mapping[str, str]) -> dict[str, str]:
     colors: dict[str, str] = {}
-    for template_name, color in value.items():
-        if not isinstance(template_name, str) or not isinstance(color, str):
-            raise ValueError("皮肤 metric_colors 的键和值必须是字符串")
+    for template_name, color in raw_colors.items():
         if not template_name.endswith(".html") or not is_safe_metric_color(color):
             raise ValueError(f"皮肤 metric_colors 配置无效：{template_name}")
         colors[template_name] = color.strip()
@@ -121,16 +118,17 @@ def load_skin_manifest(pack_dir: Path) -> SkinManifest:
     manifest_file = pack_dir / "manifest.json"
     if not manifest_file.is_file():
         raise ValueError(f"皮肤缺少 manifest.json：{pack_dir.name}")
-    raw: object = json.loads(manifest_file.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"皮肤 manifest 必须是对象：{pack_dir.name}")
-    templates = _manifest_templates(raw)
+    try:
+        raw = msgspec.json.decode(manifest_file.read_bytes(), type=_RawSkinManifest)
+    except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+        raise ValueError(f"皮肤 manifest 格式无效：{pack_dir.name}") from exc
+    templates = _validate_templates(raw.templates)
     return SkinManifest(
-        name=_manifest_string(raw, "name"),
-        display_name=_manifest_string(raw, "display_name"),
-        version=_manifest_string(raw, "version"),
+        name=_require_non_empty(raw.name, "name"),
+        display_name=_require_non_empty(raw.display_name, "display_name"),
+        version=_require_non_empty(raw.version, "version"),
         templates=templates,
-        metric_colors=_manifest_metric_colors(raw),
+        metric_colors=_validate_metric_colors(raw.metric_colors),
     )
 
 
@@ -183,8 +181,8 @@ def _scan_skin_root(
         package = _load_skin_package(resolved_child, source)
         if package is None:
             continue
-        existing = packages.get(package.name)
-        if existing is not None:
+        if package.name in packages:
+            existing = packages[package.name]
             logger.warning(
                 f"[Parser·皮肤] 同名皮肤被拒绝 | name={package.name} "
                 f"| existing={existing.source} | candidate={package.source}",
@@ -193,7 +191,7 @@ def _scan_skin_root(
         packages[package.name] = package
 
 
-def scan_skin_packs(*, builtin_dir: Path = BUILTIN_SKIN_DIR) -> dict[str, SkinPackage]:
+def scan_skin_packs(*, builtin_dir: Path = BUILTIN_SKINS_DIR) -> dict[str, SkinPackage]:
     """扫描内置和第三方皮肤目录，返回通过校验的候选清单。"""
     packages: dict[str, SkinPackage] = {}
     _scan_skin_root(builtin_dir, "builtin", packages)
@@ -204,12 +202,12 @@ def scan_skin_packs(*, builtin_dir: Path = BUILTIN_SKIN_DIR) -> dict[str, SkinPa
 def resolve_skin_pack(
     skin_name: str,
     *,
-    builtin_dir: Path = BUILTIN_SKIN_DIR,
+    builtin_dir: Path = BUILTIN_SKINS_DIR,
 ) -> SkinPackage:
     """按名称解析内置或第三方皮肤包。"""
     if not skin_name_is_safe(skin_name):
         raise ValueError(f"不支持的皮肤：{skin_name}")
-    package = scan_skin_packs(builtin_dir=builtin_dir).get(skin_name)
-    if package is None:
+    packages = scan_skin_packs(builtin_dir=builtin_dir)
+    if skin_name not in packages:
         raise ValueError(f"不支持的皮肤：{skin_name}")
-    return package
+    return packages[skin_name]

@@ -37,11 +37,10 @@ from .content import (
     looks_like_video_url,
 )
 from .request import ZhihuClient, initial_entities
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.blocks import build_card_blocks
 from ...render.models import Author, Metric, Comment, CardBlock
-from ...utils.helpers import build_card_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 _ZHIHU_HEADERS = {
     "User-Agent": (

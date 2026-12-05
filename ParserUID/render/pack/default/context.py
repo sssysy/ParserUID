@@ -1,4 +1,4 @@
-"""Prepare the default skin's view model for Jinja templates."""
+"""默认皮肤的 Jinja 模板上下文入口。"""
 
 from __future__ import annotations
 
@@ -12,14 +12,12 @@ from ...registry import DEFAULT_METRIC_COLOR
 async def prepare_context(
     card: PreviewCard,
     *,
-    proxy: str | None = None,
     metric_color: str | None = None,
 ) -> Mapping[str, object]:
-    """Build template data without producing HTML in Python."""
+    """基于已预取的本地素材构建默认皮肤视图数据。"""
     template_card = await prepare_template_card(
         card,
         dark=card.is_video,
-        proxy=proxy,
         metric_color=metric_color or DEFAULT_METRIC_COLOR,
     )
     return {"card": template_card}

@@ -27,12 +27,11 @@ from .utils import (
     ugoira_to_pdf,
     clean_novel_text,
 )
-from ...config import card_image_limit
-from ...sender import ContentItem
-from ...utils.models import Platform, FileContent, ImageContent
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, ContentItem, FileContent, ImageContent
+from ...render.blocks import build_image_blocks
 from ...render.models import Author, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 
 def _to_int(value: object, default: int = 0) -> int:
@@ -381,7 +380,7 @@ class PixivParser(BaseParser):
         """Pixiv 多图作品按页序进入卡片，动图与 PDF 分支保持原逻辑。"""
         return build_image_blocks(
             urls,
-            limit=card_image_limit(),
+            limit=MAX_CARD_IMAGE_BLOCKS,
             headers=dict(PIXIV_MEDIA_HEADERS),
         )
 

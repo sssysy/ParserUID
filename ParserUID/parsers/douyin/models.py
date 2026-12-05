@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import msgspec
 from msgspec import Struct, field
 
-from ...utils.utils import format_num
 from ...render.models import Metric, Comment, CommentReply
+from ...core.text_utils import format_num
 
 
 class UrlList(Struct):

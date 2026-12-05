@@ -23,7 +23,7 @@ from .crypto import (
     xeapi_decrypt_public_key,
     xeapi_public_key_from_values,
 )
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 EAPI_HOST = "https://interfacepc.music.163.com"
 WEAPI_HOST = "https://music.163.com"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from typing import Protocol, TypedDict, runtime_checkable
+from typing import Literal, Protocol, TypeAlias, TypedDict, runtime_checkable
 
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
@@ -12,9 +12,6 @@ _ONEBOT_API_MODULES = (
     "plugins.OneBotUID.api",
     "gsuid_core.plugins.OneBotUID.api",
 )
-_DEFAULT_ONEBOT_EMOJI_ID = "289"
-_ONEBOT_CALL_TIMEOUT = 5.0
-_ONEBOT_SEND_TIMEOUT = 20.0
 
 
 class _EmojiLikeParams(TypedDict):
@@ -23,11 +20,33 @@ class _EmojiLikeParams(TypedDict):
     set: bool
 
 
+class _JsonSegmentData(TypedDict):
+    data: str
+
+
+class _JsonSegment(TypedDict):
+    type: Literal["json"]
+    data: _JsonSegmentData
+
+
+class _PrivateMusicParams(TypedDict):
+    user_id: str | int
+    message: list[_JsonSegment]
+
+
+class _GroupMusicParams(TypedDict):
+    group_id: str | int
+    message: list[_JsonSegment]
+
+
+_OneBotParams: TypeAlias = _EmojiLikeParams | _PrivateMusicParams | _GroupMusicParams
+
+
 class _CallBotApi(Protocol):
     async def __call__(
         self,
         action: str,
-        params: dict[str, object] | None = None,
+        params: _OneBotParams,
         self_id: str = "",
         timeout: float = 30.0,
     ) -> object: ...
@@ -39,18 +58,26 @@ class _OneBotApiModule(Protocol):
     call_bot_api: _CallBotApi
 
 
+def _is_missing_target_module(exc: ModuleNotFoundError, module_name: str) -> bool:
+    missing = exc.name
+    return missing is not None and (module_name == missing or module_name.startswith(f"{missing}."))
+
+
 def _load_onebot_api() -> _OneBotApiModule | None:
     for module_name in _ONEBOT_API_MODULES:
         try:
             module = importlib.import_module(module_name)
-        except Exception as exc:
-            logger.debug(
-                f"[Parser·贴表情] OneBotUID 接口导入失败 | module={module_name} | error_type={type(exc).__name__}"
-            )
+        except ModuleNotFoundError as exc:
+            if not _is_missing_target_module(exc, module_name):
+                logger.warning(
+                    f"[Parser·OneBot] OneBotUID 依赖缺失 | module={module_name} | missing={exc.name}",
+                )
+            else:
+                logger.debug(f"[Parser·OneBot] 未安装 OneBotUID 模块 | module={module_name}")
             continue
         if isinstance(module, _OneBotApiModule):
             return module
-        logger.warning(f"[Parser·贴表情] OneBotUID 接口缺少必要成员 | module={module_name}")
+        logger.warning(f"[Parser·OneBot] OneBotUID 接口缺少必要成员 | module={module_name}")
     return None
 
 
@@ -72,24 +99,25 @@ async def send_music_card(ev: Event, signed_json: str) -> bool:
         logger.warning("[Parser·音乐卡片] OneBotUID 接口不可用，跳过卡片")
         return False
 
-    action = "send_private_msg" if direct else "send_group_msg"
-    id_key = "user_id" if direct else "group_id"
-    params: dict[str, object] = {
-        id_key: _id_param(target_id),
-        "message": [{"type": "json", "data": {"data": signed_json}}],
-    }
+    segments: list[_JsonSegment] = [{"type": "json", "data": {"data": signed_json}}]
+    action: str
+    params: _PrivateMusicParams | _GroupMusicParams
+    if direct:
+        action = "send_private_msg"
+        params = {"user_id": _id_param(target_id), "message": segments}
+    else:
+        action = "send_group_msg"
+        params = {"group_id": _id_param(target_id), "message": segments}
+
     try:
         response = await api.call_bot_api(
             action,
             params,
             ev.bot_self_id,
-            _ONEBOT_SEND_TIMEOUT,
+            20.0,
         )
-    except api.OneBotApiError as exc:
-        logger.warning(f"[Parser·音乐卡片] OneBotUID 接口调用失败，跳过卡片 | error_type={type(exc).__name__}")
-        return False
-    except Exception as exc:
-        logger.warning(f"[Parser·音乐卡片] OneBotUID 发送异常，跳过卡片 | error_type={type(exc).__name__}")
+    except (api.OneBotApiError, TimeoutError, OSError) as exc:
+        logger.warning(f"[Parser·音乐卡片] OneBotUID 发送失败，跳过卡片 | error_type={type(exc).__name__}")
         return False
     if response is None:
         logger.warning("[Parser·音乐卡片] OneBotUID 未返回发送结果，跳过卡片")
@@ -100,7 +128,7 @@ async def send_music_card(ev: Event, signed_json: str) -> bool:
 
 async def react_to_trigger_message(
     ev: Event,
-    emoji_id: str = _DEFAULT_ONEBOT_EMOJI_ID,
+    emoji_id: str = "289",
 ) -> bool:
     """通过 OneBotUID 对触发解析的消息贴指定表情。"""
     normalized_emoji_id = emoji_id.strip()
@@ -122,13 +150,10 @@ async def react_to_trigger_message(
             "set_msg_emoji_like",
             params,
             ev.bot_self_id,
-            _ONEBOT_CALL_TIMEOUT,
+            5.0,
         )
-    except api.OneBotApiError as exc:
-        logger.warning(f"[Parser·贴表情] OneBotUID 接口不可用 | error_type={type(exc).__name__}")
-        return False
-    except Exception as exc:
-        logger.warning(f"[Parser·贴表情] 贴表情失败 | error_type={type(exc).__name__}")
+    except (api.OneBotApiError, TimeoutError, OSError) as exc:
+        logger.warning(f"[Parser·贴表情] OneBotUID 贴表情失败 | error_type={type(exc).__name__}")
         return False
 
     logger.debug(f"[Parser·贴表情] 已请求 OneBotUID 贴表情 | emoji_id={normalized_emoji_id}")

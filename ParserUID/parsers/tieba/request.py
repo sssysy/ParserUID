@@ -11,7 +11,7 @@ from google.protobuf.message import DecodeError
 from gsuid_core.logger import logger
 
 from .PbPageResIdl_pb2 import PbPageResIdl
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 PAGE_URL: Final[str] = "https://tiebac.baidu.com/c/f/pb/page"
 BOUNDARY: Final[str] = "-*_r1999"

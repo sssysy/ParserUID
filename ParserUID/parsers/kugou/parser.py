@@ -17,10 +17,8 @@ from .models import SongIdentity, QualityOption, PrivilegeResult
 from ..config import ParserItemConfig
 from .quality import resolve_audio, fetch_privilege
 from .request import KugouRequest
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.exceptions import ParseException
 
 QUALITY_LABELS = {
     "128": "标准 128K",

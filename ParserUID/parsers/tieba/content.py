@@ -7,9 +7,9 @@ from html import unescape
 from typing import Final
 from dataclasses import field, dataclass
 
-from ...utils.utils import format_num
 from ...render.models import Metric
 from .PbPageResIdl_pb2 import Post, User, PbContent, SubPostList, PbPageResIdl
+from ...core.text_utils import format_num
 
 IMAGE_HOSTS: Final[tuple[str, ...]] = (
     "tieba.baidu.com",

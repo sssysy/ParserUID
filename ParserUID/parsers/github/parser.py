@@ -13,10 +13,9 @@ import httpx
 from .page import parse_repo_html, parse_thread_html, parse_release_html
 from ..base import BaseParser, handle
 from .models import GitHubCardPayload
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.models import Platform, ContentItem
 from ...render.models import CustomTemplateAsset, CustomTemplatePayload
-from ...utils.exceptions import ParseException, DownloadException
+from ...core.exceptions import ParseException, DownloadException
 
 MAX_HTML_BYTES = 8 * 1024 * 1024
 CARD_TEMPLATE_DIR = Path(__file__).resolve().parent

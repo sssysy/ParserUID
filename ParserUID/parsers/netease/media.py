@@ -7,7 +7,7 @@ import msgspec
 from .types import QualityLevel, ResolvedAudio, levels_from, normalize_level
 from .models import SongUrlItem, SongUrlResponse
 from .request import NeteaseClient
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 AUDIO_EXTENSIONS = frozenset({"flac", "wav", "m4a", "aac", "mp3", "ogg"})
 

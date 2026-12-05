@@ -63,16 +63,15 @@ from .summary import (
     extract_first_bilibili_url,
     extract_video_target_from_url,
 )
-from ...config import max_file_size_bytes
-from ...sender import ContentItem
 from .ai_summary import AI_TOOLS
-from ...utils.utils import format_size_bytes
-from ...utils.ffmpeg import merge_av
-from ...utils.models import Platform, MediaContent
+from ...core.config import max_file_size_bytes
+from ...core.models import Platform, ContentItem, MediaContent
+from ...media.ffmpeg import merge_av
+from ...render.blocks import build_card_blocks, build_image_blocks
 from ...render.models import Author, Metric, Comment, PreviewCard
-from ...utils.helpers import build_card_blocks, build_image_blocks
-from ...utils.ai_models import AiToolSpec
-from ...utils.exceptions import ParseException, FileSizeLimitException
+from ...core.exceptions import ParseException, FileSizeLimitException
+from ...core.text_utils import format_size_bytes
+from ...integrations.ai_models import AiToolSpec
 
 if TYPE_CHECKING:
     from ..config import ParserItemConfig
@@ -470,7 +469,7 @@ class BilibiliParser(BaseParser):
             url += f"?p={page_index + 1}"
         metrics = info.stat.metrics
         extra_info: str | None = None
-        if getattr(self.mycfg, "danmaku", True):
+        if self.config.get_bool("danmaku", True):
             danmaku = await self._fetch_hot_danmaku(cid)
             if danmaku:
                 extra_info = "热门弹幕 · " + "  ".join(danmaku)
@@ -499,9 +498,9 @@ class BilibiliParser(BaseParser):
         return self.result([content])
 
     async def _fetch_comments(self, aid: int) -> list[Comment]:
-        if not bool(getattr(self.mycfg, "include_comments", False)):
+        if not self.config.get_bool("include_comments", False):
             return []
-        limit = comment_limit(getattr(self.mycfg, "comment_limit", 0))
+        limit = comment_limit(self.config.get_int("comment_limit", 0))
         if limit <= 0 or aid <= 0:
             return []
 
@@ -771,7 +770,7 @@ class BilibiliParser(BaseParser):
             return 0
 
     def _codec_rank(self):
-        preference = str(getattr(self.mycfg, "video_codec", "auto") or "auto")
+        preference = self.get_config_value("video_codec", "auto") or "auto"
         aliases = {
             "auto": ("avc", "hev", "av01"),
             "avc": ("avc",),
@@ -978,11 +977,11 @@ class BilibiliParser(BaseParser):
             raise last_error
         raise ParseException(str(last_error or "视频流下载失败")) from last_error
 
-    async def close_session(self) -> None:
+    async def close(self) -> None:
         self._user_cache.clear()
         self._credential = None
         self._wbi_keys = None
-        await super().close_session()
+        await super().close()
 
     async def resolve_video_target(self, target: str) -> tuple[str, int]:
         """从视频链接、短链或 BV/AV 号中解析出 (bvid, page)。"""

@@ -2,29 +2,31 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Final, TypedDict
-from pathlib import Path
-from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 from gsuid_core.webconsole.plugin_page import (
+    ApiOk,
+    ApiFail,
     PluginAPI,
     api_ok,
     api_fail,
     register_plugin_page,
 )
 
-from .config import (
+from .ai_runtime import refresh_ai_tools
+from ..core.paths import WEB_DIR
+from ..core.config import (
     proxy_url,
     parser_config,
-    save_skin_pack,
-    default_skin_pack,
+    validate_proxy_url,
 )
-from .parsers.config import (
-    ParserManifest,
+from ..core.runtime import reload_runtime
+from ..core.registry import scan_parser_manifests
+from ..parsers.config import (
     ParserFieldValue,
     ParserItemConfig,
     normalize_user_ids,
@@ -32,19 +34,13 @@ from .parsers.config import (
     load_parser_user_config,
     save_parser_user_config,
 )
-from .utils.registry import (
-    _load_manifest_from_dir,
-    get_builtin_parsers_dir,
-    get_thirdparty_parsers_dir,
-)
-from .render.registry import SkinSource, scan_skin_packs
-
-PAGE_DIR: Final = Path(__file__).parent / "web"
+from ..render.registry import SkinSource, SkinPackage, scan_skin_packs
+from ..render.settings import save_skin_pack, default_skin_pack
 
 register_plugin_page(
     title="解析器设置",
     page_id="settings",
-    static_dir=PAGE_DIR,
+    static_dir=WEB_DIR,
     description="管理各平台解析器开关、配置与皮肤包",
     title_i18n={
         "zh-CN": "解析器设置",
@@ -137,49 +133,22 @@ class SaveProxyRequest(BaseModel):
     value: str
 
 
-def _scan_all_manifests() -> dict[str, ParserManifest]:
-    manifests: dict[str, ParserManifest] = {}
-    for root_dir in (get_builtin_parsers_dir(), get_thirdparty_parsers_dir()):
-        if not root_dir.is_dir():
-            continue
-        for child in sorted(root_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(("_", ".")):
-                continue
-            manifest = _load_manifest_from_dir(child)
-            if manifest is not None and manifest.name not in manifests:
-                manifests[manifest.name] = manifest
-    return manifests
-
-
 async def _reload_runtime_safely() -> None:
-    from .parser import (
-        ParserRuntime,
-        close_runtime,
-        configure_runtime,
-        load_default_registry,
-    )
-
-    await close_runtime()
-    new_reg = await load_default_registry()
-    configure_runtime(ParserRuntime(new_reg))
-    from .ai_runtime import refresh_ai_tools
-
+    await reload_runtime()
     await refresh_ai_tools()
 
 
-@api.get("/parser-settings/parsers")
-async def list_parsers() -> object:
-    """返回所有解析器的元信息、字段定义与当前配置。"""
-    manifests = await asyncio.to_thread(_scan_all_manifests)
-
+@to_thread
+def _load_parser_views() -> list[ParserItemView]:
+    manifests = scan_parser_manifests()
     result: list[ParserItemView] = []
     for manifest in manifests.values():
-        user_config = await asyncio.to_thread(load_parser_user_config, manifest)
+        user_config = load_parser_user_config(manifest)
         fields_view: list[ParserFieldView] = []
         public_values: dict[str, ParserFieldValue] = {}
 
         for key, field_def in manifest.fields.items():
-            saved_val = user_config.values.get(key, field_def.default)
+            saved_val = user_config.values[key] if key in user_config.values else field_def.default
             public_values[key] = saved_val
             is_configured: bool | None = bool(saved_val) if field_def.secret else None
             fields_view.append(
@@ -210,30 +179,22 @@ async def list_parsers() -> object:
                 "values": public_values,
             }
         )
-
-    response_data: ParsersListResponse = {"parsers": result}
-    return api_ok(response_data)
+    return result
 
 
-@api.post("/parser-settings/parsers")
-async def save_parsers(req: SaveParsersRequest) -> object:
-    """批量保存解析器设置。"""
-    manifests = await asyncio.to_thread(_scan_all_manifests)
+@to_thread
+def _persist_parsers(items: list[ParserUpdatePayload]) -> str | None:
+    manifests = scan_parser_manifests()
+    for item in items:
+        if item.name not in manifests:
+            return item.name
+        manifest = manifests[item.name]
 
-    for item in req.parsers:
-        manifest = manifests.get(item.name)
-        if manifest is None:
-            return api_fail(f"未找到解析器: {item.name}", status=404)
-
-        values_to_save = dict(item.values)
         cleaned_values: dict[str, ParserFieldValue] = {}
         for f_name, f_def in manifest.fields.items():
-            if f_name in values_to_save:
-                cleaned_values[f_name] = values_to_save[f_name]
-            else:
-                cleaned_values[f_name] = f_def.default
+            cleaned_values[f_name] = item.values[f_name] if f_name in item.values else f_def.default
 
-        existing = await asyncio.to_thread(load_parser_user_config, manifest)
+        existing = load_parser_user_config(manifest)
         item_config = ParserItemConfig(
             name=item.name,
             enabled=item.enabled,
@@ -245,45 +206,75 @@ async def save_parsers(req: SaveParsersRequest) -> object:
             private_whitelist=existing.private_whitelist,
             private_blacklist=existing.private_blacklist,
         )
-        await asyncio.to_thread(save_parser_user_config, item_config)
+        save_parser_user_config(item_config)
+    return None
+
+
+@to_thread
+def _persist_access_lists(items: list[AccessListUpdatePayload]) -> str | None:
+    manifests = scan_parser_manifests()
+    for item in items:
+        if item.name not in manifests:
+            return item.name
+        manifest = manifests[item.name]
+        existing = load_parser_user_config(manifest)
+        updated = ParserItemConfig(
+            name=item.name,
+            enabled=existing.enabled,
+            values=existing.values,
+            whitelist_enabled=item.whitelist_enabled,
+            whitelist=normalize_group_ids(item.whitelist),
+            blacklist=normalize_group_ids(item.blacklist),
+            private_whitelist_enabled=item.private_whitelist_enabled,
+            private_whitelist=normalize_user_ids(item.private_whitelist),
+            private_blacklist=normalize_user_ids(item.private_blacklist),
+        )
+        save_parser_user_config(updated)
+    return None
+
+
+@to_thread
+def _load_skin_packages() -> dict[str, SkinPackage]:
+    return scan_skin_packs()
+
+
+@to_thread
+def _save_proxy_config(value: str) -> bool:
+    return parser_config.set_config("proxy_url", value)
+
+
+@api.get("/parser-settings/parsers")
+async def list_parsers() -> ApiOk:
+    """返回所有解析器的元信息、字段定义与当前配置。"""
+    result = await _load_parser_views()
+    response_data: ParsersListResponse = {"parsers": result}
+    return api_ok(response_data)
+
+
+@api.post("/parser-settings/parsers")
+async def save_parsers(req: SaveParsersRequest) -> ApiOk | ApiFail:
+    """批量保存解析器设置。"""
+    missing = await _persist_parsers(req.parsers)
+    if missing is not None:
+        return api_fail(f"未找到解析器: {missing}", status=404)
 
     await _reload_runtime_safely()
     return api_ok({"saved": True, "count": len(req.parsers)})
 
 
 @api.post("/parser-settings/access-lists")
-async def save_access_lists(req: SaveAccessListsRequest) -> object:
+async def save_access_lists(req: SaveAccessListsRequest) -> ApiOk | ApiFail:
     """保存每个解析器的群聊与私聊名单并刷新运行时快照。"""
-    manifests = await asyncio.to_thread(_scan_all_manifests)
-
-    for item in req.parsers:
-        manifest = manifests.get(item.name)
-        if manifest is None:
-            return api_fail(f"未找到解析器: {item.name}", status=404)
-        existing = await asyncio.to_thread(load_parser_user_config, manifest)
-        whitelist = normalize_group_ids(item.whitelist)
-        blacklist = normalize_group_ids(item.blacklist)
-        private_whitelist = normalize_user_ids(item.private_whitelist)
-        private_blacklist = normalize_user_ids(item.private_blacklist)
-        updated = ParserItemConfig(
-            name=item.name,
-            enabled=existing.enabled,
-            values=existing.values,
-            whitelist_enabled=item.whitelist_enabled,
-            whitelist=whitelist,
-            blacklist=blacklist,
-            private_whitelist_enabled=item.private_whitelist_enabled,
-            private_whitelist=private_whitelist,
-            private_blacklist=private_blacklist,
-        )
-        await asyncio.to_thread(save_parser_user_config, updated)
+    missing = await _persist_access_lists(req.parsers)
+    if missing is not None:
+        return api_fail(f"未找到解析器: {missing}", status=404)
 
     await _reload_runtime_safely()
     return api_ok({"saved": True, "count": len(req.parsers)})
 
 
 @api.post("/parser-settings/parser/{name}")
-async def save_single_parser(name: str, payload: ParserUpdatePayload) -> object:
+async def save_single_parser(name: str, payload: ParserUpdatePayload) -> ApiOk | ApiFail:
     """保存单个解析器设置。"""
     if payload.name != name:
         return api_fail("解析器名称不一致", status=400)
@@ -292,9 +283,9 @@ async def save_single_parser(name: str, payload: ParserUpdatePayload) -> object:
 
 
 @api.get("/parser-settings/skins")
-async def list_skins() -> object:
+async def list_skins() -> ApiOk:
     """返回可用皮肤包及当前配置。"""
-    packages = await asyncio.to_thread(scan_skin_packs)
+    packages = await _load_skin_packages()
     skins: list[SkinItemView] = [
         {
             "name": package.name,
@@ -320,7 +311,7 @@ async def list_skins() -> object:
 
 
 @api.get("/parser-settings/proxy")
-async def get_proxy() -> object:
+async def get_proxy() -> ApiOk:
     """返回全局代理状态，不回显可能包含凭据的原始地址。"""
     configured = proxy_url() is not None
     return api_ok(
@@ -331,41 +322,25 @@ async def get_proxy() -> object:
     )
 
 
-def _validated_proxy(value: str) -> tuple[str | None, str | None]:
-    raw = value.strip()
-    if not raw:
-        return None, None
-    parsed = urlparse(raw)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return None, "代理地址必须是 http:// 或 https:// 地址"
-    try:
-        port = parsed.port
-    except ValueError:
-        return None, "代理端口无效"
-    if port is not None and not 1 <= port <= 65535:
-        return None, "代理端口无效"
-    return raw, None
-
-
 @api.post("/parser-settings/proxy")
-async def save_proxy(req: SaveProxyRequest) -> object:
+async def save_proxy(req: SaveProxyRequest) -> ApiOk | ApiFail:
     """保存全局代理地址；地址规则与运行时选择使用同一语义。"""
-    value, error = _validated_proxy(req.value)
+    value, error = validate_proxy_url(req.value)
     if error is not None:
         return api_fail(error, status=400)
-    updated = await asyncio.to_thread(parser_config.set_config, "proxy_url", value or "")
+    updated = await _save_proxy_config(value or "")
     if not updated:
         return api_fail("代理设置保存失败", status=500)
     return api_ok({"configured": value is not None})
 
 
 @api.post("/parser-settings/skin")
-async def save_skin(req: SaveSkinRequest) -> object:
+async def save_skin(req: SaveSkinRequest) -> ApiOk | ApiFail:
     """保存并切换皮肤包。"""
-    packages = await asyncio.to_thread(scan_skin_packs)
-    package = packages.get(req.name)
-    if package is None:
+    packages = await _load_skin_packages()
+    if req.name not in packages:
         return api_fail(f"不支持的皮肤：{req.name}", status=400)
+    package = packages[req.name]
     if package.source == "thirdparty" and not req.confirmed:
         return api_fail("启用第三方皮肤需要确认", status=400)
 

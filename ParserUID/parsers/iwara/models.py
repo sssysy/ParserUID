@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from msgspec import Struct
 
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 IMAGE_HOST: Final = "i.iwara.tv"
 DEFAULT_AVATAR_URL: Final = "https://www.iwara.tv/images/default-avatar.jpg"

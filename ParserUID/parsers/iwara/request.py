@@ -9,7 +9,7 @@ from collections.abc import Mapping
 if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession
 
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 API_HOST: Final[str] = "api.iwara.tv"
 IMPERSONATE: Final[str] = "chrome120"

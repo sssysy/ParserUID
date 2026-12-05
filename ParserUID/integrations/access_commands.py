@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Literal
 
 from gsuid_core.sv import SV
 from gsuid_core.bot import Bot
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 
-from .parser import ParserRuntime, close_runtime, configure_runtime, load_default_registry
-from .parsers.config import (
+from .ai_runtime import refresh_ai_tools
+from ..core.runtime import reload_runtime
+from ..core.registry import scan_parser_manifests
+from ..parsers.config import (
     ParserManifest,
     ParserItemConfig,
     normalize_user_ids,
@@ -19,10 +21,8 @@ from .parsers.config import (
     load_parser_user_config,
     save_parser_user_config,
 )
-from .utils.registry import _load_manifest_from_dir, get_builtin_parsers_dir, get_thirdparty_parsers_dir
+from ..core.exceptions import ParserConfigException
 
-_ACCESS_ERROR = "名单更新失败，请稍后再试"
-_reload_lock = asyncio.Lock()
 AccessListKind = Literal["white", "black"]
 AccessAction = Literal["add", "remove"]
 
@@ -34,38 +34,6 @@ def _split_parser_names(raw: str) -> list[str]:
         if name not in names:
             names.append(name)
     return names
-
-
-def _scan_manifests() -> dict[str, ParserManifest]:
-    manifests: dict[str, ParserManifest] = {}
-    for root_dir in (get_builtin_parsers_dir(), get_thirdparty_parsers_dir()):
-        if not root_dir.is_dir():
-            continue
-        for child in sorted(root_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(("_", ".")):
-                continue
-            manifest = _load_manifest_from_dir(child)
-            if manifest is not None and manifest.name not in manifests:
-                manifests[manifest.name] = manifest
-    return manifests
-
-
-def _add_target_to_lists(
-    manifests: dict[str, ParserManifest],
-    target_id: str,
-    parser_name: str,
-    kind: AccessListKind,
-    *,
-    is_private: bool = False,
-) -> tuple[int, str | None]:
-    return _update_target_in_lists(
-        manifests,
-        target_id,
-        parser_name,
-        kind,
-        action="add",
-        is_private=is_private,
-    )
 
 
 def _update_target_in_lists(
@@ -137,6 +105,26 @@ def _update_target_in_lists(
     return len(targets), None
 
 
+@to_thread
+def _apply_access_update(
+    target_id: str,
+    parser_name: str,
+    kind: AccessListKind,
+    *,
+    action: AccessAction,
+    is_private: bool,
+) -> tuple[int, str | None]:
+    manifests = scan_parser_manifests()
+    return _update_target_in_lists(
+        manifests,
+        target_id,
+        parser_name,
+        kind,
+        action=action,
+        is_private=is_private,
+    )
+
+
 async def _update_access_target(
     bot: Bot,
     ev: Event,
@@ -154,27 +142,25 @@ async def _update_access_target(
     parser_names = _split_parser_names(ev.text)
     parser_name = " ".join(parser_names)
     try:
-        manifests = await asyncio.to_thread(_scan_manifests)
-        _count, missing = await asyncio.to_thread(
-            _update_target_in_lists,
-            manifests,
+        _count, missing = await _apply_access_update(
             target_id,
             parser_name,
             kind,
             action=action,
             is_private=is_private,
         )
-    except Exception as exc:
+    except (OSError, ParserConfigException) as exc:
         logger.error(f"[Parser·名单] 命令更新失败 | error_type={type(exc).__name__}")
-        await bot.send(_ACCESS_ERROR)
+        await bot.send("名单更新失败，请稍后再试")
         return
 
     if missing is not None:
         await bot.send(f"未找到解析器：{missing}")
         return
-    async with _reload_lock:
-        await close_runtime()
-        configure_runtime(ParserRuntime(await load_default_registry()))
+
+    await reload_runtime()
+    await refresh_ai_tools()
+
     scope_label = "私聊" if is_private else "群聊"
     target_label = f"私聊用户 {target_id}" if is_private else f"群聊 {target_id}"
     list_label = f"{scope_label}白名单" if kind == "white" else f"{scope_label}黑名单"

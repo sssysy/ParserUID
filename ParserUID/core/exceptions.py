@@ -6,8 +6,6 @@ import re
 from urllib.parse import urlsplit, urlunsplit
 
 DEFAULT_USER_ERROR = "请稍后再试"
-DEFAULT_TIMEOUT_ERROR = "解析超时，请稍后再试"
-USER_ERROR_MAX_LENGTH = 300
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _AUTH_SCHEME_RE = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
@@ -36,20 +34,12 @@ class ParserConfigException(ParseException):
     """解析器配置读取或格式校验异常。"""
 
 
-class ParserRegistryException(ParseException):
-    """解析器发现、校验或关键词冲突异常。"""
-
-
 class RedirectException(ParseException):
     """短链重定向追踪失败异常。"""
 
 
 class ResourceLimitException(ParseException):
     """媒体大小或时长超出安全限制异常。"""
-
-
-class NetworkException(ParseException):
-    """外部 API 或媒体资源网络请求异常。"""
 
 
 class RegionRestrictedException(ParseException):
@@ -88,12 +78,12 @@ def format_user_error(exc: Exception, platform_display_name: str) -> str:
     detail = sanitize_error_text(exc.message, hide_local_paths=True)
     if not detail or detail == "解析失败":
         detail = DEFAULT_USER_ERROR
-    return _format_user_error(platform_display_name, _truncate(detail, USER_ERROR_MAX_LENGTH))
+    return _format_user_error(platform_display_name, _truncate(detail, 300))
 
 
 def format_timeout_error(platform_display_name: str) -> str:
     """生成带平台名的固定超时提示。"""
-    return _format_user_error(platform_display_name, DEFAULT_TIMEOUT_ERROR)
+    return _format_user_error(platform_display_name, "解析超时，请稍后再试")
 
 
 def _format_user_error(platform_display_name: str, detail: str) -> str:
@@ -106,11 +96,11 @@ def _redact_url(matched: re.Match[str]) -> str:
         parsed = urlsplit(raw)
         port = parsed.port
     except ValueError:
-        return _REDACTED_URL
+        return "https://<redacted>/"
 
     host = parsed.hostname
     if parsed.scheme.lower() not in {"http", "https"} or host is None:
-        return _REDACTED_URL
+        return "https://<redacted>/"
 
     netloc = f"[{host}]" if ":" in host else host
     if port is not None:
@@ -126,6 +116,3 @@ def _truncate(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return f"{text[: limit - 3]}..."
-
-
-_REDACTED_URL = "https://<redacted>/"

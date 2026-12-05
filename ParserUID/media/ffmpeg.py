@@ -3,26 +3,34 @@
 from __future__ import annotations
 
 import os
-import json
 import uuid
 import errno
 import shutil
 import asyncio
-from typing import Final
 from pathlib import Path
 from collections.abc import Sequence
 
+import msgspec
+
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
-from gsuid_core.data_store import get_res_path
+
+from ..core.paths import DOWNLOAD_TEMP_DIR, DOWNLOAD_CACHE_DIR
+from ..core.exceptions import sanitize_error_text
 
 _FFMPEG_PATH: str | None = None
-_DEFAULT_TIMEOUT: Final = 120.0
-_CACHE_DIR: Final = get_res_path("ParserUID") / "cache"
-_TEMP_DIR: Final = get_res_path("ParserUID") / "temp"
 
 
 class FFmpegUnavailable(RuntimeError):
     """未找到可用的 FFmpeg 可执行文件。"""
+
+
+class _FfprobeFormat(msgspec.Struct):
+    duration: float | int | str | None = None
+
+
+class _FfprobePayload(msgspec.Struct):
+    format: _FfprobeFormat | None = None
 
 
 def _imageio_ffmpeg_path() -> str | None:
@@ -65,7 +73,7 @@ def get_ffprobe_path() -> str | None:
 async def exec_ffmpeg_cmd(
     cmd: Sequence[str],
     *,
-    timeout: float = _DEFAULT_TIMEOUT,
+    timeout: float = 120.0,
 ) -> tuple[int, bytes, bytes]:
     """异步执行 FFmpeg 命令。"""
     ffmpeg_exe = get_ffmpeg_path()
@@ -105,30 +113,26 @@ async def probe_duration(path: Path) -> float | None:
     if proc.returncode != 0:
         return None
     try:
-        raw: object = json.loads(stdout)
-    except json.JSONDecodeError:
+        payload = msgspec.json.decode(stdout, type=_FfprobePayload)
+    except (msgspec.DecodeError, msgspec.ValidationError):
         return None
-    if not isinstance(raw, dict):
+    if payload.format is None or payload.format.duration is None:
         return None
-    format_info = raw.get("format")
-    if not isinstance(format_info, dict):
+    try:
+        value = float(payload.format.duration)
+    except ValueError:
         return None
-    duration = format_info.get("duration")
-    if isinstance(duration, (int, float, str)):
-        try:
-            value = float(duration)
-        except ValueError:
-            return None
-        return value if value >= 0 else None
-    return None
+    return value if value >= 0 else None
 
 
-def _temp_output_path(target_path: Path) -> Path:
-    temp_dir = _TEMP_DIR if target_path.parent == _CACHE_DIR else target_path.parent
+@to_thread
+def _prepare_temp_output_path(target_path: Path) -> Path:
+    temp_dir = DOWNLOAD_TEMP_DIR if target_path.parent == DOWNLOAD_CACHE_DIR else target_path.parent
     temp_dir.mkdir(parents=True, exist_ok=True)
     return temp_dir / f".{target_path.stem}.{uuid.uuid4().hex}.tmp{target_path.suffix}"
 
 
+@to_thread
 def _move_into_place(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -139,6 +143,11 @@ def _move_into_place(source: Path, target: Path) -> None:
         shutil.move(str(source), str(target))
 
 
+@to_thread
+def _unlink_safely(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
 async def merge_av(
     *,
     video_path: Path,
@@ -146,9 +155,7 @@ async def merge_av(
     output_path: Path,
 ) -> Path:
     """合并音视频为单个媒体文件。"""
-    target_path = output_path
-    temp_path = await asyncio.to_thread(_temp_output_path, target_path)
-
+    temp_path = await _prepare_temp_output_path(output_path)
     cmd = [
         "ffmpeg",
         "-y",
@@ -167,13 +174,13 @@ async def merge_av(
     try:
         code, _, stderr = await exec_ffmpeg_cmd(cmd)
         if code != 0:
-            err_msg = stderr.decode("utf-8", errors="ignore")
-            logger.warning(f"[媒体] 音视频合并失败：{err_msg}")
+            detail = sanitize_error_text(stderr.decode("utf-8", errors="ignore"))[:300]
+            logger.warning(f"[Parser·媒体] 音视频合并失败 | code={code} | detail={detail}")
             raise RuntimeError(f"音视频合并失败，退出码：{code}")
-        await asyncio.to_thread(_move_into_place, temp_path, target_path)
-        return target_path
+        await _move_into_place(temp_path, output_path)
+        return output_path
     finally:
-        await asyncio.to_thread(temp_path.unlink, missing_ok=True)
+        await _unlink_safely(temp_path)
 
 
 async def merge_to_live_mp4(
@@ -184,7 +191,7 @@ async def merge_to_live_mp4(
     bgm_path: Path | None = None,
 ) -> Path:
     """将静态封面与实况片段合成可播放的 Live Photo MP4。"""
-    temp_path = await asyncio.to_thread(_temp_output_path, output_path)
+    temp_path = await _prepare_temp_output_path(output_path)
     cmd = [
         "ffmpeg",
         "-y",
@@ -223,10 +230,10 @@ async def merge_to_live_mp4(
     try:
         code, _, stderr = await exec_ffmpeg_cmd(cmd)
         if code != 0:
-            err_msg = stderr.decode("utf-8", errors="ignore")
-            logger.warning(f"[媒体] 实况合成失败：{err_msg}")
+            detail = sanitize_error_text(stderr.decode("utf-8", errors="ignore"))[:300]
+            logger.warning(f"[Parser·媒体] 实况合成失败 | code={code} | detail={detail}")
             raise RuntimeError(f"实况合成失败，退出码：{code}")
-        await asyncio.to_thread(_move_into_place, temp_path, output_path)
+        await _move_into_place(temp_path, output_path)
         return output_path
     finally:
-        await asyncio.to_thread(temp_path.unlink, missing_ok=True)
+        await _unlink_safely(temp_path)

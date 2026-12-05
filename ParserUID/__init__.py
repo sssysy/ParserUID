@@ -6,16 +6,16 @@ Plugins(
     allow_empty_prefix=False,
 )
 
-from .register import register_backup_hints  # noqa: E402
+from .integrations.backup import register_backup_hints  # noqa: E402
 
 register_backup_hints()
 
-from . import (  # noqa: E402
-    help as help,
-    cache as cache,
-    parser as parser,
+from . import help as help  # noqa: E402
+from .core import runtime as runtime  # noqa: E402
+from .media import cache as cache  # noqa: E402
+from .integrations import (  # noqa: E402
+    status as status,
     ai_runtime as ai_runtime,
-    extra_info as extra_info,
     webconsole as webconsole,
     access_commands as access_commands,
 )

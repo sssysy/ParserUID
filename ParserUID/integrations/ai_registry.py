@@ -5,19 +5,29 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import httpx
+
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 
 from .ai_models import AiToolSpec
 
 if TYPE_CHECKING:
-    from ..parser import ParserRuntime
+    from ..core.runtime import ParserRuntime
 
 _registered_names: set[str] = set()
 _registered_signature: frozenset[tuple[str, str]] | None = None
 _sync_task: asyncio.Task[None] | None = None
 
 
-def _collect_specs(runtime: "ParserRuntime") -> list[tuple[str, AiToolSpec]]:
+@to_thread
+def _rebuild_lexical_index(tools: object) -> None:
+    from gsuid_core.ai_core.rag.tool_lexical import rebuild_index
+
+    rebuild_index(tools)
+
+
+def _collect_specs(runtime: ParserRuntime) -> list[tuple[str, AiToolSpec]]:
     """按注册快照收集已启用解析器声明的 AI 工具。"""
     collected: list[tuple[str, AiToolSpec]] = []
     seen: dict[str, str] = {}
@@ -51,7 +61,7 @@ def _register_spec(plugin_name: str, spec: AiToolSpec) -> bool:
             visible_when=spec.visible_when,
             timeout=spec.timeout,
         )(spec.func)
-    except Exception as exc:
+    except (TypeError, ValueError, RuntimeError) as exc:
         logger.warning(
             f"[Parser·AI工具] 注册失败 | name={spec.name} | parser={plugin_name} | error_type={type(exc).__name__}",
         )
@@ -81,23 +91,22 @@ def _schedule_index_sync() -> None:
     async def _sync() -> None:
         try:
             from gsuid_core.ai_core.register import get_all_tools
-            from gsuid_core.ai_core.rag.tool_lexical import rebuild_index
 
             tools = get_all_tools()
-            await asyncio.to_thread(rebuild_index, tools)
+            await _rebuild_lexical_index(tools)
             from gsuid_core.ai_core.rag.base import client, embedding_model
 
             if client is not None and embedding_model is not None:
                 from gsuid_core.ai_core.rag.tools import sync_tools
 
                 await sync_tools(tools)
-        except Exception as exc:
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
             logger.warning(f"[Parser·AI工具] 索引同步失败 | error_type={type(exc).__name__}")
 
     _sync_task = loop.create_task(_sync(), name="ParserUID:AiToolIndexSync")
 
 
-def ensure_ai_tools_registered(runtime: "ParserRuntime") -> bool:
+def ensure_ai_tools_registered(runtime: ParserRuntime) -> bool:
     """按当前运行时快照同步解析器 AI 工具，重复调用无副作用。"""
     global _registered_signature
     from gsuid_core.ai_core.configs.ai_config import ai_config

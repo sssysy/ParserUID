@@ -17,11 +17,10 @@ from gsuid_core.logger import logger
 
 from ..base import BaseParser, handle
 from .models import MagnetInfoResponse
-from ...sender import ContentItem
-from ...utils.models import Platform, ImageContent
+from ...core.models import Platform, ContentItem, ImageContent
+from ...render.blocks import build_image_blocks
 from ...render.models import CardBlock, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException, DownloadException
+from ...core.exceptions import ParseException, DownloadException
 
 API_URL = "https://whatslink.info/api/v1/link"
 SCREENSHOT_HOST = "whatslink.info"

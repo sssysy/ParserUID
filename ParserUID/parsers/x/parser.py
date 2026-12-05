@@ -19,11 +19,10 @@ from .models import (
     XUnavailableError,
     decode_response,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.models import Platform, ContentItem
+from ...render.blocks import build_image_blocks
 from ...render.models import Author, Metric, ImageBlock, PreviewCard
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 V2_BEARER = (
     "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"

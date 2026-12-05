@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .models import XMedia, XTweet
-from ...sender import ContentItem
-from ...utils.models import TextContent
+from ...core.models import ContentItem, TextContent
 
 
 def media_content(

@@ -4,29 +4,23 @@ from __future__ import annotations
 
 import time
 import asyncio
-from typing import Final, Literal
+from typing import Literal
 from pathlib import Path
 from contextlib import suppress
 from dataclasses import dataclass
 
 from gsuid_core.aps import scheduler
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
+from gsuid_core.utils.plugins_config.models import GsListStrConfig
 
-from .config import (
-    cache_retention_seconds,
-    cache_cleanup_strategies,
-    cache_cleanup_max_size_bytes,
+from ..core.paths import (
+    RENDER_CACHE_DIR,
+    DOWNLOAD_TEMP_DIR,
+    DOWNLOAD_CACHE_DIR,
 )
-from .utils.utils import format_size_bytes
-from .render.runtime import CACHE_DIR as RENDER_CACHE_DIR
-from .utils.downloader import (
-    TEMP_DIR as DOWNLOAD_TEMP_DIR,
-    CACHE_DIR as DOWNLOAD_CACHE_DIR,
-)
-
-CACHE_CLEANUP_INTERVAL_MINUTES: Final = 30
-TEMP_FILE_MAX_AGE_SECONDS: Final = 24 * 60 * 60
-POST_TASK_CLEANUP_COOLDOWN_SECONDS: Final = 30.0
+from ..core.config import parser_config
+from ..core.text_utils import format_size_bytes
 
 CleanupTrigger = Literal["scheduled", "post_task"]
 
@@ -85,7 +79,8 @@ def _collect_cache_entries(cache_dirs: tuple[Path, ...]) -> list[_CacheEntry]:
     return entries
 
 
-def _sync_cleanup(
+@to_thread
+def _run_sync_cleanup(
     *,
     trigger: CleanupTrigger,
     cache_dirs: tuple[Path, ...],
@@ -163,6 +158,26 @@ def _sync_cleanup(
     )
 
 
+def _cleanup_strategies() -> tuple[str, ...]:
+    item = parser_config.get_config("cache_cleanup_strategies")
+    if not isinstance(item, GsListStrConfig):
+        return ()
+    selected: list[str] = []
+    for raw in item.data:
+        strategy = raw.strip()
+        if strategy in ("按大小", "按时间") and strategy not in selected:
+            selected.append(strategy)
+    return tuple(selected)
+
+
+def _retention_seconds() -> int:
+    return max(0, int(parser_config.get_config("cache_retention_hours").data)) * 60 * 60
+
+
+def _max_size_bytes() -> int:
+    return max(0, int(parser_config.get_config("cache_cleanup_max_size_mb").data)) * 1024 * 1024
+
+
 async def run_cache_cleanup(
     *,
     trigger: CleanupTrigger = "scheduled",
@@ -171,19 +186,18 @@ async def run_cache_cleanup(
     strategies: tuple[str, ...] | None = None,
     retention_seconds: int | None = None,
     max_size_bytes: int | None = None,
-    temp_max_age_seconds: int = TEMP_FILE_MAX_AGE_SECONDS,
+    temp_max_age_seconds: int = 24 * 60 * 60,
     now: float | None = None,
 ) -> CacheCleanupReport:
     """按已启用策略执行单飞缓存清理并返回汇总结果。"""
     global _last_size_cleanup_monotonic
-    active_strategies = cache_cleanup_strategies() if strategies is None else strategies
-    active_retention = cache_retention_seconds() if retention_seconds is None else max(0, retention_seconds)
-    active_max_size = cache_cleanup_max_size_bytes() if max_size_bytes is None else max(0, max_size_bytes)
+    active_strategies = _cleanup_strategies() if strategies is None else strategies
+    active_retention = _retention_seconds() if retention_seconds is None else max(0, retention_seconds)
+    active_max_size = _max_size_bytes() if max_size_bytes is None else max(0, max_size_bytes)
     timestamp = time.time() if now is None else now
 
     async with _get_cleanup_lock():
-        report = await asyncio.to_thread(
-            _sync_cleanup,
+        report = await _run_sync_cleanup(
             trigger=trigger,
             cache_dirs=cache_dirs,
             temp_dir=temp_dir,
@@ -211,10 +225,10 @@ async def _size_cleanup_worker() -> None:
     while True:
         _pending_size_cleanup = False
         elapsed = time.monotonic() - _last_size_cleanup_monotonic
-        remaining = POST_TASK_CLEANUP_COOLDOWN_SECONDS - elapsed
+        remaining = 30.0 - elapsed
         if _last_size_cleanup_monotonic > 0.0 and remaining > 0.0:
             await asyncio.sleep(remaining)
-        if "按大小" not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
+        if "按大小" not in _cleanup_strategies() or _max_size_bytes() <= 0:
             break
         await run_cache_cleanup(trigger="post_task")
         if not _pending_size_cleanup:
@@ -235,7 +249,7 @@ def _on_size_cleanup_done(task: asyncio.Task[None]) -> None:
 def schedule_size_cleanup() -> None:
     """任务结束后按 30 秒节流异步触发按大小清理。"""
     global _size_cleanup_task, _pending_size_cleanup
-    if "按大小" not in cache_cleanup_strategies() or cache_cleanup_max_size_bytes() <= 0:
+    if "按大小" not in _cleanup_strategies() or _max_size_bytes() <= 0:
         return
     try:
         loop = asyncio.get_running_loop()
@@ -262,7 +276,7 @@ async def close_cache_tasks() -> None:
         await task
 
 
-@scheduler.scheduled_job("interval", minutes=CACHE_CLEANUP_INTERVAL_MINUTES)
+@scheduler.scheduled_job("interval", minutes=30)
 async def clean_parser_cache() -> None:
     """每半小时按配置策略清理缓存及超过一天的异常临时文件。"""
     await run_cache_cleanup(trigger="scheduled")

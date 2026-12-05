@@ -17,10 +17,8 @@ from .share import (
     artist_avatar_url,
     decode_share_html,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.exceptions import ParseException
 
 MOBILE_UA = (
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"

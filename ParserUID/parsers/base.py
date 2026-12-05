@@ -12,26 +12,26 @@ from collections.abc import Mapping, Callable, Sequence, Awaitable, Coroutine
 import httpx
 
 from .config import ParserItemConfig
-from ..config import (
+from ..core.config import (
+    MAX_CARD_IMAGE_BLOCKS,
     proxy_url,
-    card_image_limit,
-    parse_result_enabled,
-    render_preview_enabled,
+    parser_config,
 )
-from ..sender import ContentItem, send_proxy_context
-from ..utils.ffmpeg import merge_to_live_mp4
-from ..utils.models import (
+from ..core.models import (
     Platform,
     PathLoader,
+    ContentItem,
     FileContent,
     TextContent,
     AudioContent,
     ImageContent,
     LyricContent,
     VideoContent,
+    MusicCardInfo,
     DynamicContent,
     LivePhotoContent,
 )
+from ..media.ffmpeg import merge_to_live_mp4
 from ..render.models import (
     Author,
     Metric,
@@ -40,10 +40,10 @@ from ..render.models import (
     PreviewCard,
     CustomTemplatePayload,
 )
-from ..utils.ai_models import AiToolSpec
-from ..utils.downloader import Downloader, download_image
-from ..utils.exceptions import ParseException, RedirectException
-from ..utils.music_card import MusicCardInfo
+from ..core.exceptions import ParseException, RedirectException
+from ..delivery.sender import send_proxy_context
+from ..media.downloader import Downloader, download_image
+from ..integrations.ai_models import AiToolSpec
 
 DescriptionSink = Callable[[PreviewCard], Awaitable[None]]
 HandlerFunc = Callable[[re.Match[str]], Coroutine[object, object, Sequence[ContentItem]]]
@@ -87,8 +87,6 @@ class BaseParser:
                 values={},
             )
         )
-        self.mycfg = self.config
-        self.cfg = self.config
         self.downloader = Downloader()
         self.headers: dict[str, str] = {}
         self._client: httpx.AsyncClient | None = None
@@ -129,7 +127,7 @@ class BaseParser:
     @property
     def card_image_limit(self) -> int:
         """预览卡片正文图片数量上限，0 表示不限制。"""
-        return card_image_limit()
+        return MAX_CARD_IMAGE_BLOCKS
 
     def _collect_handlers(self) -> None:
         seen_names: set[str] = set()
@@ -171,7 +169,7 @@ class BaseParser:
     @classmethod
     async def active_instance(cls) -> BaseParser | None:
         """返回注册表中该平台的实例，未启用时返回 None。"""
-        from ..parser import get_runtime
+        from ..core.runtime import get_runtime
 
         runtime = await get_runtime()
         parser = runtime.registry.get(cls.platform.name)
@@ -295,7 +293,7 @@ class BaseParser:
         custom_template: CustomTemplatePayload | None = None,
     ) -> None:
         """统一入口：构造预览卡片并通过调度上下文的 sink 发送。"""
-        if not render_preview_enabled():
+        if not bool(parser_config.get_config("send_render_preview").data):
             return
         sink, proxy = _CURRENT_DESC_SINK.get()
         if sink is None:
@@ -333,7 +331,7 @@ class BaseParser:
 
     def result(self, contents: Sequence[ContentItem]) -> list[ContentItem]:
         """按顺序返回最终内容队列。"""
-        if not parse_result_enabled():
+        if not bool(parser_config.get_config("send_parse_result").data):
             return []
         return list(contents)
 
@@ -541,7 +539,3 @@ class BaseParser:
         self._curl_client = None
         self._curl_client_proxy = None
         self._curl_client_impersonate = None
-
-    async def close_session(self) -> None:
-        """兼容旧解析器的会话关闭入口。"""
-        await self.close()

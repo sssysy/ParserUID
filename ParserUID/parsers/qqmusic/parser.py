@@ -19,11 +19,9 @@ from .client import WEB_UA, QqAuthError, QqMusicClient
 from .models import QqTrack, QqSinger, QqCredential, QqInfoSection, QqSongDetailData
 from .decrypt import decrypt_qqmusic_file
 from .quality import ResolvedAudio, resolve_audio, normalize_quality
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.models import Platform, ContentItem, MusicCardInfo
 from ...render.models import Metric
-from ...utils.exceptions import ParseException, DownloadException
-from ...utils.music_card import MusicCardInfo
+from ...core.exceptions import ParseException, DownloadException
 
 _MEDIA_HEADERS = {"Referer": "https://y.qq.com/", "User-Agent": WEB_UA}
 _ENCRYPTED_SUFFIXES = frozenset({".mflac", ".mflac0", ".mgg", ".mgg1", ".mmp4"})

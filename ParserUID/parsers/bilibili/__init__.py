@@ -11,7 +11,7 @@ from gsuid_core.segment import MessageSegment
 
 from .auth import BiliAuthError
 from .parser import BilibiliParser
-from ...utils.exceptions import sanitize_error_text
+from ...core.exceptions import sanitize_error_text
 
 PARSER = BilibiliParser
 

@@ -16,7 +16,7 @@ import qrcode
 from gsuid_core.logger import logger
 from gsuid_core.data_store import get_res_path
 
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 QR_KEY_URI = "/api/login/qrcode/unikey"
 QR_CHECK_URI = "/api/login/qrcode/client/login"

@@ -18,10 +18,8 @@ from .models import (
     BodianInfoResponse,
     BodianAudioResponse,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.exceptions import ParseException
 
 SHARE_API = "https://parse-api.sokoko.org/api/kuwo/song"
 BODIAN_INFO_API = "https://bd-api.kuwo.cn/api/service/music/info"

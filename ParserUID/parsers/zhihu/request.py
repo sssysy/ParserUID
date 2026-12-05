@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from gsuid_core.logger import logger
 
 from .sign import sign_zhihu_fetch_request
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 _CHALLENGE_MARKERS: Final[tuple[str, ...]] = (
     'id="zh-zse-ck"',

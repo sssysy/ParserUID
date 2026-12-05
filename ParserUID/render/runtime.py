@@ -1,21 +1,22 @@
+"""ParserUID 卡片渲染运行时与皮肤/自定义模板调度。"""
+
 from __future__ import annotations
 
 import io
 import sys
-import asyncio
 import inspect
-import importlib
 import importlib.util
 from types import ModuleType
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from pathlib import Path
 from collections.abc import Mapping, Callable, Awaitable
 
 import httpx
+import aiofiles.ospath
 from PIL import Image, ImageDraw
 from jinja2 import Template, Environment, FileSystemLoader, select_autoescape
 
-from gsuid_core.data_store import get_res_path
+from gsuid_core.pool import to_thread
 
 from .models import (
     Author,
@@ -28,7 +29,6 @@ from .models import (
     CustomTemplateAsset,
     CustomTemplatePayload,
 )
-from ..config import THIRDPARTY_PARSERS_DIR, large_render_compression_enabled
 from .helpers import (
     MAX_RENDER_EDGE,
     circle,
@@ -42,32 +42,28 @@ from .registry import (
     SkinManifest,
     metric_color_for,
     resolve_skin_pack,
-    load_skin_manifest as load_skin_manifest,
 )
-from ..utils.downloader import download_image
-from ..utils.exceptions import DownloadException
+from ..core.paths import (
+    BUILTIN_SKINS_DIR,
+    BUILTIN_PARSERS_DIR,
+    THIRDPARTY_PARSERS_DIR,
+)
+from ..core.config import parser_config
+from ..core.exceptions import DownloadException
+from ..media.downloader import download_image
+
+if TYPE_CHECKING:
+    import pytakumi
 
 CARD_WIDTH: Final = 620
 CARD_OUTPUT_WIDTH: Final = 1000
 VIDEO_WIDTH: Final = 1000
-COMMON_DPI: Final = 96.0 * (CARD_OUTPUT_WIDTH / CARD_WIDTH)
-VIDEO_DPI: Final = 96.0
-PACK_DIR: Final = Path(__file__).resolve().parent / "pack"
-BUILTIN_PARSERS_DIR: Final = Path(__file__).resolve().parent.parent / "parsers"
-CACHE_DIR: Final = get_res_path("ParserUID") / "render_cache"
-RENDER_CACHE_MAX_AGE_SECONDS: Final = 7 * 24 * 60 * 60
-PREVIEW_FADE_HEIGHT: Final = 320
-PREVIEW_DOT_RADIUS: Final = 8
-PREVIEW_DOT_GAP: Final = 22
-PREVIEW_DOT_BOTTOM: Final = 48
 PREVIEW_LIGHT_BACKGROUND: Final = (248, 250, 252)
 PREVIEW_DARK_BACKGROUND: Final = (8, 9, 11)
-PREVIEW_LIGHT_DOT: Final = (148, 163, 184)
-PREVIEW_DARK_DOT: Final = (226, 232, 240)
-LARGE_RENDER_COMPRESSION_BYTES: Final = 2 * 1024 * 1024
-LARGE_RENDER_JPEG_QUALITY: Final = 90
 
 _configured_families: tuple[str, ...] = ()
+
+type SkinContextCallable = Callable[..., Awaitable[Mapping[str, object]] | Mapping[str, object]]
 
 
 def configure_render_fonts(
@@ -105,7 +101,7 @@ def _with_render_font_css(html: str) -> str:
 
 
 def _template_candidates(card: PreviewCard, manifest: SkinManifest) -> tuple[str, ...]:
-    """Choose safe HTML template names in deterministic fallback order."""
+    """按固定回退顺序返回候选模板文件名。"""
     requested: list[str] = []
     kind = "video" if card.is_video else "common"
     platform_template = f"{card.platform_name}.html"
@@ -121,13 +117,9 @@ def _template_candidates(card: PreviewCard, manifest: SkinManifest) -> tuple[str
     return tuple(candidates)
 
 
-def _metric_color(manifest: SkinManifest, template_name: str) -> str:
-    return metric_color_for(manifest, template_name)
-
-
 def _select_template(card: PreviewCard, manifest: SkinManifest) -> tuple[str, str]:
-    candidates = _template_candidates(card, manifest)
-    return candidates[0], _metric_color(manifest, candidates[0])
+    template_name = _template_candidates(card, manifest)[0]
+    return template_name, metric_color_for(manifest, template_name)
 
 
 def _skin_environment(pack_dir: Path) -> Environment:
@@ -139,19 +131,28 @@ def _skin_environment(pack_dir: Path) -> Environment:
     )
 
 
-async def _prepare_context(
-    card: PreviewCard,
-    package: SkinPackage,
-    *,
-    proxy: str | None,
-    template_name: str,
-    metric_color: str,
-) -> Mapping[str, object]:
-    """Load optional context.py data preparation; HTML stays in Jinja templates."""
+def _ensure_external_skin_package(package: SkinPackage) -> None:
+    """为第三方皮肤建立受控包命名空间，支持 context.py 的相对导入。"""
+    module_name = f"{__package__}.pack.{package.name}"
+    if module_name in sys.modules:
+        sys.modules[module_name].__path__ = [str(package.pack_dir)]
+        return
+    module = ModuleType(module_name)
+    module.__path__ = [str(package.pack_dir)]
+    module.__package__ = module_name
+    sys.modules[module_name] = module
+    parent_name = f"{__package__}.pack"
+    if parent_name in sys.modules:
+        setattr(sys.modules[parent_name], package.name, module)
+
+
+@to_thread
+def _load_skin_context_callable(package: SkinPackage) -> SkinContextCallable | None:
+    """在工作线程中加载皮肤包可选的 context.py 并返回 prepare_context。"""
     pack_dir = package.pack_dir
     context_file = pack_dir / "context.py"
     if not context_file.is_file():
-        return {"card": card, "metric_color": metric_color}
+        return None
     if package.source == "thirdparty":
         _ensure_external_skin_package(package)
     module_name = f"{__package__}.pack.{package.name}.context"
@@ -163,16 +164,48 @@ async def _prepare_context(
     try:
         spec.loader.exec_module(module)
     except Exception:
-        del sys.modules[module_name]
+        sys.modules.pop(module_name, None)
         raise
     if "prepare_context" not in module.__dict__:
         raise ValueError(f"皮肤 context.py 缺少 prepare_context：{pack_dir.name}")
     function = module.__dict__["prepare_context"]
     if not callable(function):
         raise ValueError(f"prepare_context 不可调用：{pack_dir.name}")
-    accepts_proxy = "proxy" in inspect.signature(function).parameters
-    accepts_metric_color = "metric_color" in inspect.signature(function).parameters
-    prepare: Callable[..., Awaitable[Mapping[str, object]] | Mapping[str, object]] = function
+    return function
+
+
+@to_thread
+def _invoke_sync_prepare(
+    prepare: SkinContextCallable,
+    card: PreviewCard,
+    *,
+    accepts_proxy: bool,
+    accepts_metric_color: bool,
+    proxy: str | None,
+    metric_color: str,
+) -> Mapping[str, object] | Awaitable[Mapping[str, object]]:
+    if accepts_proxy:
+        return prepare(card, proxy=proxy, metric_color=metric_color)
+    if accepts_metric_color:
+        return prepare(card, metric_color=metric_color)
+    return prepare(card)
+
+
+async def _prepare_context(
+    card: PreviewCard,
+    package: SkinPackage,
+    *,
+    proxy: str | None,
+    template_name: str,
+    metric_color: str,
+) -> Mapping[str, object]:
+    """执行皮肤可选的 context.py 数据准备；HTML 始终保留在 Jinja 模板中。"""
+    prepare = await _load_skin_context_callable(package)
+    if prepare is None:
+        return {"card": card, "metric_color": metric_color}
+    params = inspect.signature(prepare).parameters
+    accepts_proxy = "proxy" in params
+    accepts_metric_color = "metric_color" in params
     if inspect.iscoroutinefunction(prepare):
         if accepts_proxy:
             result = await prepare(card, proxy=proxy, metric_color=metric_color)
@@ -181,34 +214,18 @@ async def _prepare_context(
         else:
             result = await prepare(card)
     else:
-        if accepts_proxy:
-            blocking = asyncio.to_thread(prepare, card, proxy=proxy, metric_color=metric_color)
-        elif accepts_metric_color:
-            blocking = asyncio.to_thread(prepare, card, metric_color=metric_color)
-        else:
-            blocking = asyncio.to_thread(prepare, card)
-        result = await blocking
-        if inspect.isawaitable(result):
-            result = await result
+        raw_result = await _invoke_sync_prepare(
+            prepare,
+            card,
+            accepts_proxy=accepts_proxy,
+            accepts_metric_color=accepts_metric_color,
+            proxy=proxy,
+            metric_color=metric_color,
+        )
+        result = await raw_result if inspect.isawaitable(raw_result) else raw_result
     if not isinstance(result, Mapping):
-        raise ValueError(f"prepare_context 必须返回映射：{pack_dir.name}")
+        raise ValueError(f"prepare_context 必须返回映射：{package.pack_dir.name}")
     return {**result, "metric_color": metric_color, "template_name": template_name}
-
-
-def _ensure_external_skin_package(package: SkinPackage) -> None:
-    """为第三方皮肤建立受控包命名空间，支持 context.py 的相对导入。"""
-    module_name = f"{__package__}.pack.{package.name}"
-    existing = sys.modules.get(module_name)
-    if existing is not None:
-        setattr(existing, "__path__", [str(package.pack_dir)])
-        return
-    module: ModuleType = ModuleType(module_name)
-    setattr(module, "__path__", [str(package.pack_dir)])
-    setattr(module, "__package__", module_name)
-    sys.modules[module_name] = module
-    parent = sys.modules.get(f"{__package__}.pack")
-    if parent is not None:
-        setattr(parent, package.name, module)
 
 
 async def _download_asset_safely(
@@ -218,7 +235,7 @@ async def _download_asset_safely(
     proxy: str | None,
     headers: Mapping[str, str] | None = None,
 ) -> Path | None:
-    if current_path is not None and current_path.is_file():
+    if current_path is not None and await aiofiles.ospath.isfile(current_path):
         return current_path
     if url is None:
         return None
@@ -360,13 +377,18 @@ async def ensure_card_assets(card: PreviewCard, *, proxy: str | None = None) -> 
 
 def load_skin_pack(skin_name: str) -> tuple[Path, SkinManifest, Environment]:
     """加载内置或第三方皮肤目录、manifest 与 Jinja 环境。"""
-    package = resolve_skin_pack(skin_name, builtin_dir=PACK_DIR)
+    package = resolve_skin_pack(skin_name, builtin_dir=BUILTIN_SKINS_DIR)
     return package.pack_dir, package.manifest, _skin_environment(package.pack_dir)
 
 
+@to_thread
+def _resolve_skin_pack_in_thread(skin_name: str) -> SkinPackage:
+    return resolve_skin_pack(skin_name, builtin_dir=BUILTIN_SKINS_DIR)
+
+
+@to_thread
 def _render_skin_html(
     card: PreviewCard,
-    pack_dir: Path,
     manifest: SkinManifest,
     environment: Environment,
     context: Mapping[str, object],
@@ -376,6 +398,77 @@ def _render_skin_html(
     return template.render(**context)
 
 
+def _png_height(image_bytes: bytes) -> int:
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        return image.height
+
+
+def _html_exceeds_limit(
+    html: str,
+    *,
+    renderer: pytakumi.Renderer,
+    width: int,
+    layout_width: int,
+    ratio: float,
+) -> bool:
+    """测量未被截断的布局高度，避免恰好撑满时误加省略提示。"""
+    import pytakumi
+    from pytakumi.api import extract_styles_and_body
+
+    styles, body = extract_styles_and_body(
+        html,
+        width,
+        None,
+        device_pixel_ratio=ratio,
+    )
+    measured = renderer.measure(
+        pytakumi.from_html(body),
+        width=layout_width,
+        stylesheets=styles,
+    )
+    if "height" not in measured:
+        raise ValueError("渲染器未返回有效布局高度")
+    height = measured["height"]
+    if isinstance(height, bool) or not isinstance(height, int | float):
+        raise ValueError("渲染器未返回有效布局高度")
+    return float(height) * ratio > MAX_RENDER_EDGE + 0.5
+
+
+def _apply_preview_cutoff(image_bytes: bytes, *, video: bool) -> bytes:
+    """把超过渲染上限的卡片裁到 8192 像素，并在底部渐隐提示。"""
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        image = source.convert("RGBA")
+    if image.height > MAX_RENDER_EDGE:
+        image = image.crop((0, 0, image.width, MAX_RENDER_EDGE))
+    if image.height < MAX_RENDER_EDGE:
+        return image_bytes
+
+    background = PREVIEW_DARK_BACKGROUND if video else PREVIEW_LIGHT_BACKGROUND
+    dot_color = (226, 232, 240) if video else (148, 163, 184)
+    fade_height = min(320, image.height)
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    fade_top = image.height - fade_height
+    for offset in range(fade_height):
+        progress = (offset + 1) / fade_height
+        alpha = round(255 * progress**1.8)
+        draw.line((0, fade_top + offset, image.width, fade_top + offset), fill=(*background, alpha))
+    image = Image.alpha_composite(image, overlay)
+
+    draw = ImageDraw.Draw(image)
+    center_y = image.height - 48
+    center_x = image.width // 2
+    dot_radius = 8
+    for index in (-1, 0, 1):
+        x = center_x + index * 22
+        draw.ellipse(
+            (x - dot_radius, center_y - dot_radius, x + dot_radius, center_y + dot_radius),
+            fill=(*dot_color, 255),
+        )
+    return encode_png(image)
+
+
+@to_thread
 def _render_prepared_html(html: str, *, video: bool) -> bytes:
     import pytakumi
 
@@ -383,7 +476,7 @@ def _render_prepared_html(html: str, *, video: bool) -> bytes:
 
     renderer = _ensure_renderer()
     width = VIDEO_WIDTH if video else CARD_OUTPUT_WIDTH
-    dpi = VIDEO_DPI if video else COMMON_DPI
+    dpi = 96.0 if video else 96.0 * (CARD_OUTPUT_WIDTH / CARD_WIDTH)
     layout_width = VIDEO_WIDTH if video else CARD_WIDTH
     ratio = _dpr_from_dpi(dpi) or 1.0
     max_css_height = MAX_RENDER_EDGE / ratio
@@ -413,83 +506,7 @@ def _render_prepared_html(html: str, *, video: bool) -> bytes:
     return _apply_preview_cutoff(image_bytes, video=video)
 
 
-def _png_height(image_bytes: bytes) -> int:
-    with Image.open(io.BytesIO(image_bytes)) as image:
-        return image.height
-
-
-def _html_exceeds_limit(
-    html: str,
-    *,
-    renderer: object,
-    width: int,
-    layout_width: int,
-    ratio: float,
-) -> bool:
-    """测量未被截断的布局高度，避免恰好撑满时误加省略提示。"""
-    import pytakumi
-    from pytakumi.api import extract_styles_and_body
-
-    if not isinstance(renderer, pytakumi.Renderer):
-        raise TypeError("渲染器类型不受支持")
-    styles, body = extract_styles_and_body(
-        html,
-        width,
-        None,
-        device_pixel_ratio=ratio,
-    )
-    measured = renderer.measure(
-        pytakumi.from_html(body),
-        width=layout_width,
-        stylesheets=styles,
-    )
-    height = measured.get("height")
-    if isinstance(height, bool) or not isinstance(height, int | float):
-        raise ValueError("渲染器未返回有效布局高度")
-    return float(height) * ratio > MAX_RENDER_EDGE + 0.5
-
-
-def _apply_preview_cutoff(image_bytes: bytes, *, video: bool) -> bytes:
-    """把超过渲染上限的卡片裁到 8192 像素，并在底部渐隐提示。"""
-    with Image.open(io.BytesIO(image_bytes)) as source:
-        image = source.convert("RGBA")
-    if image.height > MAX_RENDER_EDGE:
-        image = image.crop((0, 0, image.width, MAX_RENDER_EDGE))
-    if image.height < MAX_RENDER_EDGE:
-        return image_bytes
-
-    background = PREVIEW_DARK_BACKGROUND if video else PREVIEW_LIGHT_BACKGROUND
-    dot_color = PREVIEW_DARK_DOT if video else PREVIEW_LIGHT_DOT
-    fade_height = min(PREVIEW_FADE_HEIGHT, image.height)
-    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-    fade_top = image.height - fade_height
-    for offset in range(fade_height):
-        progress = (offset + 1) / fade_height
-        alpha = round(255 * progress**1.8)
-        draw.line(
-            (0, fade_top + offset, image.width, fade_top + offset),
-            fill=(*background, alpha),
-        )
-    image = Image.alpha_composite(image, overlay)
-
-    draw = ImageDraw.Draw(image)
-    center_y = image.height - PREVIEW_DOT_BOTTOM
-    center_x = image.width // 2
-    for index in (-1, 0, 1):
-        x = center_x + index * PREVIEW_DOT_GAP
-        draw.ellipse(
-            (
-                x - PREVIEW_DOT_RADIUS,
-                center_y - PREVIEW_DOT_RADIUS,
-                x + PREVIEW_DOT_RADIUS,
-                center_y + PREVIEW_DOT_RADIUS,
-            ),
-            fill=(*dot_color, 255),
-        )
-    return encode_png(image)
-
-
+@to_thread
 def _apply_bottom_fade(image_bytes: bytes) -> bytes:
     """内容截断时在页脚上方叠加平滑白色渐隐遮罩。"""
     with Image.open(io.BytesIO(image_bytes)) as source:
@@ -505,15 +522,12 @@ def _apply_bottom_fade(image_bytes: bytes) -> bytes:
     for offset in range(fade_height):
         progress = (offset + 1) / fade_height
         alpha = round(255 * (progress**1.75))
-        draw.line(
-            (0, fade_top + offset, image.width, fade_top + offset),
-            fill=(255, 255, 255, alpha),
-        )
+        draw.line((0, fade_top + offset, image.width, fade_top + offset), fill=(255, 255, 255, alpha))
     image = Image.alpha_composite(image, overlay)
     return encode_png(image)
 
 
-def _resolve_custom_template(custom: CustomTemplatePayload) -> tuple[Path, str]:
+def _resolve_custom_template(custom: CustomTemplatePayload[object]) -> tuple[Path, str]:
     """校验解析器自带模板必须位于内置或第三方解析器包目录内。"""
     relative = Path(custom.template_name)
     if (
@@ -567,7 +581,8 @@ def _prepare_custom_asset_uris(assets: tuple[CustomTemplateAsset, ...]) -> dict[
     return uris
 
 
-def _render_custom_html(custom: CustomTemplatePayload) -> str:
+@to_thread
+def _render_custom_html(custom: CustomTemplatePayload[object]) -> str:
     template_dir, template_name = _resolve_custom_template(custom)
     asset_uris = _prepare_custom_asset_uris(custom.assets)
     environment = _skin_environment(template_dir)
@@ -575,9 +590,10 @@ def _render_custom_html(custom: CustomTemplatePayload) -> str:
     return template.render(data=custom.data, assets=asset_uris, footer=custom.footer)
 
 
+@to_thread
 def _compress_large_render(image_bytes: bytes, *, video: bool) -> bytes:
     """把超过 2 MB 的渲染图转换为 JPEG。"""
-    if len(image_bytes) <= LARGE_RENDER_COMPRESSION_BYTES:
+    if len(image_bytes) <= 2 * 1024 * 1024:
         return image_bytes
     with Image.open(io.BytesIO(image_bytes)) as source:
         image = source.convert("RGBA")
@@ -588,7 +604,7 @@ def _compress_large_render(image_bytes: bytes, *, video: bool) -> bytes:
     canvas.save(
         output,
         format="JPEG",
-        quality=LARGE_RENDER_JPEG_QUALITY,
+        quality=90,
         subsampling=2,
         optimize=True,
         progressive=True,
@@ -603,12 +619,8 @@ async def render_preview(
     proxy: str | None = None,
 ) -> bytes:
     """准备资源，用指定皮肤渲染卡片，并返回图片字节。"""
-    return await _render_preview(card, skin=skin, proxy=proxy)
-
-
-async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) -> bytes:
     dark = card.is_video
-    package = await asyncio.to_thread(resolve_skin_pack, skin, builtin_dir=PACK_DIR)
+    package = await _resolve_skin_pack_in_thread(skin)
     ready_card = await ensure_card_assets(card, proxy=proxy)
     pack_dir = package.pack_dir
     manifest = package.manifest
@@ -618,10 +630,10 @@ async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) ->
     use_custom = ready_card.custom_template is not None and platform_template not in manifest.templates.values()
     if use_custom and ready_card.custom_template is not None:
         custom = ready_card.custom_template
-        html = await asyncio.to_thread(_render_custom_html, custom)
-        image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
+        html = await _render_custom_html(custom)
+        image_bytes = await _render_prepared_html(html, video=dark)
         if custom.fade_bottom:
-            image_bytes = await asyncio.to_thread(_apply_bottom_fade, image_bytes)
+            image_bytes = await _apply_bottom_fade(image_bytes)
     else:
         environment = _skin_environment(pack_dir)
         template_name, metric_color = _select_template(ready_card, manifest)
@@ -632,47 +644,13 @@ async def _render_preview(card: PreviewCard, *, skin: str, proxy: str | None) ->
             template_name=template_name,
             metric_color=metric_color,
         )
-        html = await asyncio.to_thread(
-            _render_skin_html,
-            ready_card,
-            pack_dir,
-            manifest,
-            environment,
-            context,
-        )
-        image_bytes = await asyncio.to_thread(_render_prepared_html, html, video=dark)
-    if large_render_compression_enabled():
-        image_bytes = await asyncio.to_thread(_compress_large_render, image_bytes, video=dark)
+        html = await _render_skin_html(ready_card, manifest, environment, context)
+        image_bytes = await _render_prepared_html(html, video=dark)
+    if bool(parser_config.get_config("compress_large_render").data):
+        image_bytes = await _compress_large_render(image_bytes, video=dark)
     return image_bytes
-
-
-async def clean_render_cache(*, max_age_seconds: int = RENDER_CACHE_MAX_AGE_SECONDS) -> int:
-    """删除历史残留的过期渲染卡片并返回删除数量。"""
-
-    def _sync_clean() -> int:
-        if not CACHE_DIR.is_dir():
-            return 0
-        import time
-
-        cutoff = time.time() - max(0, max_age_seconds)
-        removed = 0
-        for path in CACHE_DIR.iterdir():
-            try:
-                if not path.is_file() or path.stat().st_mtime >= cutoff:
-                    continue
-                path.unlink(missing_ok=True)
-                removed += 1
-            except FileNotFoundError:
-                continue
-        return removed
-
-    return await asyncio.to_thread(_sync_clean)
 
 
 async def close_render_assets() -> None:
     """在插件关闭时释放渲染器持有的资源。"""
-    # 共享渲染器按进程复用，没有关闭接口。
-
-
-def sheet_name(video: bool) -> str:
-    return "video" if video else "common"
+    # 共享渲染器按进程复用，无需显式关闭。

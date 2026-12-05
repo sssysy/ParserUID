@@ -10,9 +10,11 @@ import importlib.util
 from typing import TypeAlias
 from pathlib import Path
 
+from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 
-from ..config import THIRDPARTY_PARSERS_DIR
+from .paths import BUILTIN_PARSERS_DIR, THIRDPARTY_PARSERS_DIR
+from .exceptions import ParserConfigException
 from ..parsers.base import BaseParser
 from ..parsers.config import (
     ParserManifest,
@@ -20,7 +22,6 @@ from ..parsers.config import (
 )
 
 RuleTuple: TypeAlias = tuple[str, re.Pattern[str], BaseParser]
-LOGO_FILENAME = "logo.png"
 THIRDPARTY_MODULE_PREFIX = "parseruid_thirdparty"
 
 
@@ -85,7 +86,7 @@ class RegistrySnapshot:
 
 def get_builtin_parsers_dir() -> Path:
     """返回内置解析器源码根目录。"""
-    return Path(__file__).parent.parent / "parsers"
+    return BUILTIN_PARSERS_DIR
 
 
 def get_thirdparty_parsers_dir() -> Path:
@@ -93,6 +94,39 @@ def get_thirdparty_parsers_dir() -> Path:
     path = THIRDPARTY_PARSERS_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def iter_parser_dirs() -> tuple[tuple[bool, Path], ...]:
+    """按内置优先顺序枚举全部候选解析器目录。"""
+    discovered: list[tuple[bool, Path]] = []
+    for is_thirdparty, root_dir in ((False, get_builtin_parsers_dir()), (True, get_thirdparty_parsers_dir())):
+        if not root_dir.is_dir():
+            continue
+        for child in sorted(root_dir.iterdir()):
+            if not child.is_dir() or child.name.startswith(("_", ".")):
+                continue
+            discovered.append((is_thirdparty, child))
+    return tuple(discovered)
+
+
+def scan_parser_manifests() -> dict[str, ParserManifest]:
+    """扫描内置与第三方解析器目录并返回去重后的 Manifest 映射。"""
+    manifests: dict[str, ParserManifest] = {}
+    for _is_thirdparty, child in iter_parser_dirs():
+        manifest = _load_manifest_from_dir(child)
+        if manifest is not None and manifest.name not in manifests:
+            manifests[manifest.name] = manifest
+    return manifests
+
+
+def scan_parser_manifest_entries() -> tuple[tuple[Path, ParserManifest], ...]:
+    """扫描并返回包含源码目录与 Manifest 的有序列表。"""
+    entries: list[tuple[Path, ParserManifest]] = []
+    for _is_thirdparty, child in iter_parser_dirs():
+        manifest = _load_manifest_from_dir(child)
+        if manifest is not None:
+            entries.append((child, manifest))
+    return tuple(entries)
 
 
 def _load_manifest_from_dir(dir_path: Path) -> ParserManifest | None:
@@ -105,7 +139,7 @@ def _load_manifest_from_dir(dir_path: Path) -> ParserManifest | None:
         if not isinstance(data, dict):
             return None
         return ParserManifest.from_dict(data)
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, ParserConfigException) as exc:
         logger.warning(
             f"[Parser·注册] 忽略无效配置 | dir={dir_path.name} | error={type(exc).__name__}",
         )
@@ -162,7 +196,10 @@ def _import_parser_class(
         )
         return None
 
-    parser_cls = getattr(module, "PARSER", None)
+    if "PARSER" not in module.__dict__:
+        logger.warning(f"[Parser·注册] PARSER 未继承 BaseParser | name={dir_path.name}")
+        return None
+    parser_cls = module.__dict__["PARSER"]
     if not isinstance(parser_cls, type) or not issubclass(parser_cls, BaseParser):
         logger.warning(f"[Parser·注册] PARSER 未继承 BaseParser | name={dir_path.name}")
         return None
@@ -172,7 +209,7 @@ def _import_parser_class(
 
 def get_parser_logo_path(dir_path: Path) -> Path | None:
     """只接受解析器包根目录内的 logo.png。"""
-    logo_path = dir_path / LOGO_FILENAME
+    logo_path = dir_path / "logo.png"
     if not logo_path.is_file():
         return None
     try:
@@ -189,85 +226,84 @@ def get_parser_logo_path(dir_path: Path) -> Path | None:
     return resolved
 
 
-async def load_registry() -> RegistrySnapshot:
-    """扫描内置与第三方目录，校验一致性与防冲突，生成已启用解析器的匹配快照。"""
-    builtin_dir = get_builtin_parsers_dir()
-    thirdparty_dir = get_thirdparty_parsers_dir()
-
+@to_thread
+def _load_registry_sync() -> RegistrySnapshot:
     active_parsers: dict[str, BaseParser] = {}
     active_rules: list[RuleTuple] = []
     registered_keywords: dict[str, str] = {}
     discovered_names: set[str] = set()
 
-    for is_thirdparty, root_dir in ((False, builtin_dir), (True, thirdparty_dir)):
-        if not root_dir.is_dir():
+    for is_thirdparty, child in iter_parser_dirs():
+        manifest = _load_manifest_from_dir(child)
+        if manifest is None:
             continue
-        for child in sorted(root_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(("_", ".")):
-                continue
 
-            manifest = _load_manifest_from_dir(child)
-            if manifest is None:
-                continue
+        if is_thirdparty and child.name in discovered_names:
+            logger.warning(f"[Parser·注册] 第三方解析器与内置重名被拒绝 | name={child.name}")
+            continue
 
-            if is_thirdparty and child.name in discovered_names:
-                logger.warning(f"[Parser·注册] 第三方解析器与内置重名被拒绝 | name={child.name}")
-                continue
+        if is_thirdparty:
+            module_prefix = THIRDPARTY_MODULE_PREFIX
+        else:
+            module_prefix = f"{__package__.rpartition('.')[0]}.parsers"
+        parser_cls = _import_parser_class(
+            child,
+            f"{module_prefix}.{child.name}",
+        )
+        if parser_cls is None:
+            continue
 
-            if is_thirdparty:
-                module_prefix = THIRDPARTY_MODULE_PREFIX
-            else:
-                module_prefix = f"{__package__.rpartition('.')[0]}.parsers"
-            parser_cls = _import_parser_class(
-                child,
-                f"{module_prefix}.{child.name}",
+        if child.name != manifest.name or child.name != parser_cls.platform.name:
+            logger.warning(
+                f"[Parser·注册] 身份不一致被拒绝 | dir={child.name} "
+                f"| manifest={manifest.name} | platform={parser_cls.platform.name}",
             )
-            if parser_cls is None:
-                continue
+            continue
 
-            if child.name != manifest.name or child.name != parser_cls.platform.name:
+        specs = parser_cls.get_registered_specs()
+        has_conflict = False
+        for kw, _ in specs:
+            if kw in registered_keywords:
                 logger.warning(
-                    f"[Parser·注册] 身份不一致被拒绝 | dir={child.name} "
-                    f"| manifest={manifest.name} | platform={parser_cls.platform.name}",
+                    f"[Parser·注册] 关键词冲突被拒绝 | keyword={kw} "
+                    f"| existing={registered_keywords[kw]} | candidate={child.name}",
                 )
-                continue
+                has_conflict = True
+                break
+        if has_conflict:
+            continue
 
-            specs = parser_cls.get_registered_specs()
-            has_conflict = False
-            for kw, _ in specs:
-                if kw in registered_keywords:
-                    logger.warning(
-                        f"[Parser·注册] 关键词冲突被拒绝 | keyword={kw} "
-                        f"| existing={registered_keywords[kw]} | candidate={child.name}",
-                    )
-                    has_conflict = True
-                    break
-            if has_conflict:
-                continue
+        discovered_names.add(child.name)
+        for kw, _ in specs:
+            registered_keywords[kw] = child.name
 
-            discovered_names.add(child.name)
-            for kw, _ in specs:
-                registered_keywords[kw] = child.name
+        user_config = load_parser_user_config(manifest)
+        if not user_config.enabled:
+            continue
 
-            user_config = load_parser_user_config(manifest)
-            if not user_config.enabled:
-                continue
-
-            try:
-                instance = parser_cls(config=user_config)
-                instance.set_logo_path(get_parser_logo_path(child))
-            except Exception as exc:
-                detail = f" | attribute={exc.name}" if isinstance(exc, AttributeError) and exc.name else ""
-                logger.warning(
-                    f"[Parser·注册] 实例化失败被跳过 | name={child.name} | error={type(exc).__name__}{detail}",
-                )
-                continue
-            active_parsers[child.name] = instance
-            for kw, pattern in specs:
-                active_rules.append((kw, pattern, instance))
+        try:
+            instance = parser_cls(config=user_config)
+            instance.set_logo_path(get_parser_logo_path(child))
+        except Exception as exc:
+            detail = f" | attribute={exc.name}" if isinstance(exc, AttributeError) and exc.name else ""
+            logger.warning(
+                f"[Parser·注册] 实例化失败被跳过 | name={child.name} | error={type(exc).__name__}{detail}",
+            )
+            continue
+        active_parsers[child.name] = instance
+        for kw, pattern in specs:
+            active_rules.append((kw, pattern, instance))
 
     active_rules.sort(key=lambda item: len(item[0]), reverse=True)
     logger.info(
         f"[Parser·注册] 注册表加载完成 | 发现={len(discovered_names)} | 启用={len(active_parsers)}",
     )
     return RegistrySnapshot(active_parsers, active_rules)
+
+
+async def load_registry() -> RegistrySnapshot:
+    """在工作线程中扫描内置与第三方目录，生成已启用解析器的只读匹配快照。"""
+    snapshot = await _load_registry_sync()
+    if not isinstance(snapshot, RegistrySnapshot):
+        raise RuntimeError("注册表加载结果类型无效")
+    return snapshot

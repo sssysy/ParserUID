@@ -15,10 +15,8 @@ from .types import QualityLevel, normalize_level
 from .detail import fetch_song
 from .models import SongLyricResponse
 from .request import NeteaseClient
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, ContentItem, MusicCardInfo
+from ...core.exceptions import ParseException
 
 MEDIA_HEADERS = {
     "Referer": "https://music.163.com/",

@@ -24,7 +24,7 @@ from .auth import (
 )
 from .crypto import LITE_PROFILE, STANDARD_PROFILE, ApiProfile, new_guid, mid_from_guid
 from .parser import KugouParser
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
 
 PARSER = KugouParser
 
