@@ -12,6 +12,7 @@ from gsuid_core.utils.plugins_config.models import (
     GsStrConfig,
     GsBoolConfig,
     GsListStrConfig,
+    GsRepeatGroupConfig,
 )
 from gsuid_core.utils.plugins_config.gs_config import StringConfig
 
@@ -122,6 +123,34 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         desc="按序从上往下依次注册，请确保输入字体已在系统中安装！重启后生效",
         data=[],
     ),
+    "music_sign_settings_divider": GsDivider(
+        title="音乐签名配置",
+        desc="",
+        data="音乐签名配置",
+    ),
+    "music_sign_api_url": GsStrConfig(
+        title="音乐签名 API 地址",
+        desc="QQ 音乐卡片签名服务完整 URL",
+        data="https://oiapi.net/api/QQMusicJSONArk",
+        regex=r"^(|https?://[^\s]+)$",
+    ),
+    "music_sign_custom_params": GsRepeatGroupConfig(
+        title="自定义请求参数",
+        desc="向音乐签名 API 发起请求时附加的额外参数，默认为空",
+        data=[],
+        template={
+            "key": GsStrConfig(
+                title="参数名",
+                desc="查询参数键名，如 key",
+                data="",
+            ),
+            "value": GsStrConfig(
+                title="参数值",
+                desc="查询参数对应的值",
+                data="",
+            ),
+        },
+    ),
     "cache_settings_divider": GsDivider(
         title="缓存设置",
         desc="",
@@ -176,3 +205,31 @@ def proxy_url() -> str | None:
     raw = str(parser_config.get_config("proxy_url").data)
     valid, _error = validate_proxy_url(raw)
     return valid
+
+
+def music_sign_api_url() -> str:
+    """返回去除首尾空白的音乐签名 API 地址。"""
+    cfg = parser_config.get_config("music_sign_api_url")
+    if not isinstance(cfg, GsStrConfig):
+        return ""
+    return cfg.data.strip()
+
+
+def music_sign_custom_params() -> dict[str, str]:
+    """返回音乐签名 API 的自定义查询参数映射，自动忽略空参数名。"""
+    cfg = parser_config.get_config("music_sign_custom_params")
+    if not isinstance(cfg, GsRepeatGroupConfig):
+        return {}
+    params: dict[str, str] = {}
+    for row in cfg.data:
+        if "key" not in row or "value" not in row:
+            continue
+        key_cfg = row["key"]
+        val_cfg = row["value"]
+        if not isinstance(key_cfg, GsStrConfig) or not isinstance(val_cfg, GsStrConfig):
+            continue
+        key = key_cfg.data.strip()
+        if not key:
+            continue
+        params[key] = val_cfg.data.strip()
+    return params
