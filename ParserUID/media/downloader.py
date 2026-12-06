@@ -22,7 +22,7 @@ from PIL import Image, UnidentifiedImageError
 from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 
-from .ffmpeg import FFmpegUnavailable, exec_ffmpeg_cmd
+from .ffmpeg import FFmpegUnavailable, exec_ffmpeg_cmd, get_ffmpeg_path
 from ..core.paths import DOWNLOAD_TEMP_DIR, DOWNLOAD_CACHE_DIR
 from ..core.config import max_file_size_bytes
 from ..core.exceptions import DownloadException, FileSizeLimitException, sanitize_error_text
@@ -186,6 +186,10 @@ def _run_ytdlp_download(
         "quiet": True,
         "no_warnings": True,
     }
+    try:
+        opts["ffmpeg_location"] = get_ffmpeg_path()
+    except FFmpegUnavailable:
+        pass
     if proxy is not None:
         opts["proxy"] = proxy
     if cookiefile is not None and cookiefile.is_file():
