@@ -19,7 +19,7 @@
         .dot{display:inline-block;width:3px;height:3px;margin:0 9px;vertical-align:middle;border-radius:2px;background:rgba(247,247,245,.36)}
         .brand{display:flex;align-items:center;gap:9px;flex:0 0 auto;align-self:flex-start;padding-top:6px;font-size:14px;font-weight:700;color:rgba(247,247,245,.84);letter-spacing:.08em}
         .brand img{width:27px;height:27px;display:block}
-        .signals{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding-top:18px;border-top:1px solid rgba(255,255,255,.1)}
+        .signals{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px 32px;padding-top:2px}
         .signal{min-width:96px;text-align:left}
         .signal-head{display:flex;align-items:center;justify-content:flex-start;gap:6px;font-size:12px;color:rgba(247,247,245,.58);font-weight:600}
         .signal-head img,.signal-head .metric-icon{width:14px;height:14px;display:block}
@@ -29,14 +29,14 @@
         .hero{position:relative;width:1000px;margin:20px -42px 0;overflow:hidden;background:transparent}
         .hero-img{display:block;width:1000px;height:auto;object-fit:contain}
         .hero-top{position:absolute;left:22px;right:22px;top:34px;display:flex;justify-content:flex-end;gap:8px}
-        .fact{padding:7px 12px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:rgba(7,8,10,.52);color:rgba(255,255,255,.92);font-size:13px;font-weight:700;line-height:1}
+        .fact{padding:8px 14px;border-radius:999px;background:rgba(12,14,18,.64);color:rgba(255,255,255,.92);font-size:13px;font-weight:700;line-height:1}
         .hero-bottom{position:absolute;left:22px;right:22px;bottom:34px;display:flex;align-items:flex-end;justify-content:space-between}
-        .duration{display:flex;align-items:center;gap:9px;padding:10px 15px 10px 12px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(7,8,10,.58);color:rgba(255,255,255,.95);font-size:18px;font-weight:700}
+        .duration{display:flex;align-items:center;gap:9px;padding:10px 16px 10px 13px;border-radius:999px;background:rgba(12,14,18,.68);color:rgba(255,255,255,.95);font-size:18px;font-weight:700}
         .duration img{width:18px;height:18px;display:block;opacity:.8}
         .content{padding:8px 42px 0}
         .title{font-size:40px;line-height:1.28;font-weight:700;letter-spacing:-.012em;color:#f7f7f5}
         .copy{margin-top:20px;font-size:21px;line-height:1.72;color:rgba(247,247,245,.72);white-space:pre-wrap}
-        .comments{margin-top:32px;padding-top:23px;border-top:1px solid rgba(255,255,255,.11)}
+        .comments{margin-top:34px}
         .comments-title{font-size:25px;font-weight:700;line-height:1.2;color:rgba(247,247,245,.62)}
         .comment{display:flex;gap:14px;margin-top:22px}
         .comment-avatar{width:48px;height:48px;flex:0 0 48px;display:block;border-radius:24px;background:rgba(255,255,255,.12)}
@@ -47,13 +47,13 @@
         .comment-meta{display:flex;gap:16px;margin-top:8px;font-size:13px;color:rgba(247,247,245,.4)}
         .comment-meta span{display:flex;align-items:center;gap:5px}
         .comment-meta img{width:13px;height:13px;display:block;opacity:.7}
-        .replies{margin-top:14px;padding:14px 16px;border:1px solid rgba(255,255,255,.075);border-radius:16px;background:rgba(255,255,255,.035)}
-        .reply-comment{margin-top:0;gap:10px}
-        .reply-comment .comment-avatar{width:30px;height:30px;flex:0 0 30px}
-        .reply-comment .comment-head{font-size:15px}
-        .reply-comment .comment-copy{font-size:15px;line-height:1.55}
-        .extra{margin-top:22px;padding:16px 18px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:rgba(255,255,255,.05);font-size:15px;line-height:1.65;color:rgba(247,247,245,.6)}
-        .profile{display:flex;align-items:center;gap:16px;margin-top:28px;padding:19px 21px;border:1px solid rgba(255,255,255,.11);border-radius:22px;background:linear-gradient(110deg,rgba(255,255,255,.075),rgba(255,255,255,.035))}
+        .replies{display:flex;flex-direction:column;gap:16px;margin-top:14px;padding:16px 18px;border-radius:18px;background:rgba(255,255,255,.055)}
+        .reply-comment{margin-top:0;gap:12px;align-items:flex-start}
+        .reply-comment .comment-avatar{width:38px;height:38px;flex:0 0 38px;border-radius:19px;margin-top:4px}
+        .reply-comment .comment-head{font-size:15px;line-height:1.35}
+        .reply-comment .comment-copy{margin-top:4px;font-size:15px;line-height:1.55}
+        .extra{margin-top:22px;padding:16px 20px;border-radius:18px;background:rgba(255,255,255,.055);font-size:15px;line-height:1.65;color:rgba(247,247,245,.66)}
+        .profile{display:flex;align-items:center;gap:16px;margin-top:28px;padding:20px 22px;border-radius:24px;background:rgba(255,255,255,.065)}
         .profile-avatar{width:60px;height:60px;flex:0 0 60px;display:block;border-radius:30px}
         .profile-main{min-width:0;flex:1}
         .profile-name{font-size:21px;font-weight:700;color:#f7f7f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -94,7 +94,9 @@
         </header>
         <section class="hero">
             <img class="hero-img" src="{{ card.hero_uri or card.empty_image_placeholder }}" alt="">
-            <div class="hero-top"><span class="fact">{{ card.video_quality or "" }}</span></div>
+            {% if card.video_quality %}
+                <div class="hero-top"><span class="fact">{{ card.video_quality }}</span></div>
+            {% endif %}
             <div class="hero-bottom">
                 {% if card.video_duration %}
                     <div class="duration">{{ render_metric_icon(card.clock_icon_uri) }}<span>{{ card.video_duration }}</span></div>

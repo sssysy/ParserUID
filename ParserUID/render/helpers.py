@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import base64
+import functools
 from typing import Final, Literal
 from pathlib import Path
 
@@ -166,12 +167,12 @@ def grid_overlay(size: tuple[int, int], step: int) -> Image.Image:
     return overlay
 
 
+@functools.lru_cache(maxsize=16)
 def empty_image_placeholder(size: tuple[int, int]) -> str:
-    """卡片没有可用图片时，生成中性占位图。"""
-    image = Image.new("RGBA", size, (241, 245, 249, 255))
-    draw = ImageDraw.Draw(image)
-    draw.line((0, 0, size[0], size[1]), fill=(226, 232, 240, 255), width=2)
-    draw.line((size[0], 0, 0, size[1]), fill=(226, 232, 240, 255), width=2)
+    """卡片没有可用图片时，返回内置透明「无封面」占位图 data URI。"""
+    image = read_rgba(Path(__file__).with_name("texture2d") / "no_cover.png")
+    if image.size != size:
+        image = fit_contain(image, size)
     return data_uri(image)
 
 

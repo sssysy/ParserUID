@@ -58,10 +58,7 @@
                         <div class="comment reply-comment">
                             {{ render_avatar(reply.avatar_uri, "comment-avatar") }}
                             <div class="comment-main">
-                                <div class="comment-head">
-                                    {{ reply.author_name }}
-                                    {% if reply.parent_author %}<span class="reply-to"> 回复 @{{ reply.parent_author }}</span>{% endif %}
-                                </div>
+                                <div class="comment-head">{{ reply.author_name }}{% if reply.parent_author %}<span class="reply-to"> 回复 @{{ reply.parent_author }}</span>{% endif %}</div>
                                 <div class="comment-copy">{{ reply.text }}</div>
                             </div>
                         </div>
@@ -103,7 +100,7 @@
     {% endif %}
 {%- endmacro %}
 
-{% macro render_body(blocks) -%}
+{% macro render_body(blocks, quote_note_icon_uri="", quote_warning_icon_uri="") -%}
     {% for block in blocks %}
         {% if block.kind == "text" %}
             <div class="block-text">{{ block.text }}</div>
@@ -129,7 +126,16 @@
             <div class="code-block">{{ block.code }}</div>
         {% elif block.kind == "quote" %}
             <div class="quote-block {% if block.tone != 'neutral' %}quote-{{ block.tone }}{% endif %}">
-                {% if block.label %}<div class="quote-label">{{ block.label }}</div>{% endif %}
+                {% if block.label %}
+                    <div class="quote-label">
+                        {% if block.tone in ('note', 'tip') and quote_note_icon_uri %}
+                            <span class="quote-icon" style="-webkit-mask-image:url('{{ quote_note_icon_uri }}');mask-image:url('{{ quote_note_icon_uri }}')"></span>
+                        {% elif block.tone in ('warning', 'danger') and quote_warning_icon_uri %}
+                            <span class="quote-icon" style="-webkit-mask-image:url('{{ quote_warning_icon_uri }}');mask-image:url('{{ quote_warning_icon_uri }}')"></span>
+                        {% endif %}
+                        <span>{{ block.label }}</span>
+                    </div>
+                {% endif %}
                 <div class="quote-text">{{ block.text }}</div>
             </div>
         {% elif block.kind == "table" %}
@@ -160,7 +166,7 @@
     {% endif %}
 {%- endmacro %}
 
-{% macro render_repost(card) -%}
+{% macro render_repost(card, quote_note_icon_uri="", quote_warning_icon_uri="") -%}
     {% if card %}
         <div class="repost">
             <div class="repost-head">
@@ -173,7 +179,7 @@
             {% if card.title %}<div class="repost-title">{{ card.title }}</div>{% endif %}
             <div class="repost-copy">{{ card.text or card.title }}</div>
             {{ render_hero(card) }}
-            {{ render_body(card.blocks) }}
+            {{ render_body(card.blocks, quote_note_icon_uri, quote_warning_icon_uri) }}
         </div>
     {% endif %}
 {%- endmacro %}
