@@ -16,12 +16,11 @@ from gsuid_core.logger import logger
 from .page import parse_page_html
 from ..base import BaseParser, handle
 from .models import TelegramPost, TelegramMedia
-from ...config import card_image_limit
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.blocks import build_image_blocks
 from ...render.models import Author, Metric, ImageBlock, PreviewCard
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 CHANNEL_PATTERN = r"(?P<channel>[A-Za-z][A-Za-z0-9_]{2,31})"
 POST_PATTERN = r"(?P<message_id>\d{1,10})(?![0-9])"
@@ -241,7 +240,6 @@ class TelegramParser(BaseParser):
     async def _send_description(self, post: TelegramPost) -> None:
         author = self._author(post)
         text = self._description_text(post)
-        extra = self._extra(post)
         metrics = self._metrics(post)
         cover_url = self._cover_url(post)
         repost = self._repost(post)
@@ -258,7 +256,6 @@ class TelegramParser(BaseParser):
                 text=text,
                 timestamp=post.timestamp,
                 url=self._post_url(post),
-                extra_info=extra,
                 metrics=metrics,
                 repost=repost,
                 video_duration=(self._format_duration(video.duration) if video.duration > 0 else None),
@@ -272,7 +269,6 @@ class TelegramParser(BaseParser):
             text=text,
             timestamp=post.timestamp,
             url=self._post_url(post),
-            extra_info=extra,
             metrics=metrics,
             repost=repost,
             blocks=self._image_blocks(post),
@@ -282,7 +278,7 @@ class TelegramParser(BaseParser):
     def _image_blocks(post: TelegramPost) -> tuple[ImageBlock, ...]:
         """Telegram 图片媒体按原顺序进入卡片，视频仍使用封面。"""
         urls = [item.url or "" for item in post.media if item.kind == "image" and item.sendable]
-        return build_image_blocks(urls, limit=card_image_limit())
+        return build_image_blocks(urls, limit=MAX_CARD_IMAGE_BLOCKS)
 
     def _author(self, post: TelegramPost) -> Author:
         avatar = post.channel_avatar if _is_trusted_media_url(post.channel_avatar) else None
@@ -345,7 +341,7 @@ class TelegramParser(BaseParser):
         metrics: list[Metric] = []
         if post.views:
             metrics.append(Metric(label="浏览", value=post.views))
-        metrics.extend(Metric(label=item.label, value=item.count) for item in post.reactions)
+        metrics.extend(Metric(label=item.label, value=item.count, show_icon=False) for item in post.reactions)
         return tuple(metrics)
 
     def _repost(self, post: TelegramPost) -> PreviewCard | None:
@@ -371,8 +367,6 @@ class TelegramParser(BaseParser):
                     return candidate
         if post.preview is not None and _is_trusted_media_url(post.preview.thumb):
             return post.preview.thumb
-        if _is_trusted_media_url(post.channel_avatar):
-            return post.channel_avatar
         return None
 
     def _build_contents(self, post: TelegramPost) -> list[ContentItem]:

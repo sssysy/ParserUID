@@ -22,7 +22,7 @@ from .models import (
     QqSongDetailData,
     QqCdnDispatchData,
 )
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 MUSICU_URL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
 MUSICS_URL = "https://u.y.qq.com/cgi-bin/musics.fcg"

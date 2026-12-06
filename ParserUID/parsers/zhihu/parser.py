@@ -37,11 +37,20 @@ from .content import (
     looks_like_video_url,
 )
 from .request import ZhihuClient, initial_entities
-from ...sender import ContentItem
-from ...utils.models import Platform, TextContent
-from ...render.models import Author, Metric, Comment, CardBlock
-from ...utils.helpers import build_card_blocks
-from ...utils.exceptions import ParseException
+from ...core.models import Platform, ContentItem, TextContent
+from ...render.models import (
+    Author,
+    Metric,
+    Comment,
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    TableBlock,
+    TextBlockStyle,
+)
+from ...core.exceptions import ParseException
 
 _ZHIHU_HEADERS = {
     "User-Agent": (
@@ -86,15 +95,6 @@ def _metrics(*items: tuple[str | None, object]) -> tuple[Metric, ...]:
     return tuple(result)
 
 
-def _card_info(kind: str, *items: tuple[str | None, object]) -> str:
-    tokens = [kind]
-    for label, value in items:
-        count = _count(value)
-        if count:
-            tokens.append(f"{label} {count}")
-    return " · ".join(tokens)
-
-
 def _summary(*values: object, limit: int = 80) -> str | None:
     for value in values:
         text = _plain_text(str(value or ""))
@@ -127,20 +127,86 @@ def _plain_text(value: str) -> str:
     return soup.get_text("\n", strip=False)
 
 
+def _heading_style(level: object) -> TextBlockStyle:
+    if isinstance(level, int):
+        if level <= 1:
+            return "heading1"
+        if level == 2:
+            return "heading2"
+    return "heading3"
+
+
 def _card_blocks(
     blocks: list[dict[str, object]],
     *,
     limit: int,
 ) -> tuple[CardBlock, ...]:
-    """知乎富文本按原顺序进入卡片，视频块不参与图文卡片渲染。"""
-    segments: list[tuple[str, str]] = []
+    """知乎富文本按语义转为卡片块，保留标题、代码、引用、表格与图片顺序。"""
+    result: list[CardBlock] = []
+    pending_texts: list[str] = []
+    images = 0
+
+    def flush_text() -> None:
+        if pending_texts:
+            result.append(TextBlock("\n\n".join(pending_texts)))
+            pending_texts.clear()
+
     for block in blocks:
         kind = block.get("kind")
-        value = str(block.get("value") or "").strip()
-        if not value or kind not in {"text", "image"}:
+        if kind == "text":
+            value = str(block.get("value") or "").strip()
+            if value:
+                pending_texts.append(value)
             continue
-        segments.append((kind, value))
-    return build_card_blocks(segments, limit=limit)
+        if kind == "heading":
+            value = str(block.get("value") or "").strip()
+            if value:
+                flush_text()
+                result.append(TextBlock(value, style=_heading_style(block.get("level"))))
+            continue
+        if kind == "code":
+            value = str(block.get("value") or "").strip("\n")
+            if value.strip():
+                flush_text()
+                language = str(block.get("language") or "").strip()
+                result.append(CodeBlock(code=value, language=language))
+            continue
+        if kind == "quote":
+            value = str(block.get("value") or "").strip()
+            if value:
+                flush_text()
+                result.append(QuoteBlock(text=value))
+            continue
+        if kind == "table":
+            raw_headers = block.get("headers")
+            raw_rows = block.get("rows")
+            headers = tuple(str(h) for h in raw_headers) if isinstance(raw_headers, (list, tuple)) else ()
+            rows = (
+                tuple(tuple(str(c) for c in row) for row in raw_rows if isinstance(row, (list, tuple)))
+                if isinstance(raw_rows, (list, tuple))
+                else ()
+            )
+            if headers or rows:
+                flush_text()
+                max_rows = 12
+                result.append(
+                    TableBlock(
+                        headers=headers,
+                        rows=rows[:max_rows],
+                        truncated_rows=max(0, len(rows) - max_rows),
+                    )
+                )
+            continue
+        if kind == "image":
+            value = str(block.get("value") or "").strip()
+            if not value or (0 < limit <= images):
+                continue
+            flush_text()
+            images += 1
+            caption = str(block.get("caption") or "").strip() or None
+            result.append(ImageBlock(url=value, caption=caption))
+    flush_text()
+    return tuple(result)
 
 
 def _comment_images(content: str) -> list[str]:
@@ -261,7 +327,6 @@ class ZhihuParser(BaseParser):
             author=author,
             text="" if blocks else _card_text(text, article.excerpt),
             url=url,
-            extra_info=_card_info("文章", *[(m.label, m.value) for m in metrics]),
             metrics=metrics,
             comments=comments,
             blocks=blocks,
@@ -300,7 +365,6 @@ class ZhihuParser(BaseParser):
             author=author,
             text="" if blocks else _card_text(text, answer.excerpt),
             url=url,
-            extra_info=_card_info("回答", *[(m.label, m.value) for m in metrics]),
             metrics=metrics,
             comments=comments,
             blocks=blocks,
@@ -356,7 +420,6 @@ class ZhihuParser(BaseParser):
             author=author if first_answer is None else self._author(first_answer.author),
             text="" if blocks else _card_text(text, question.detail, question.excerpt, answer_text),
             url=url,
-            extra_info=_card_info("问题", *[(m.label, m.value) for m in metrics]),
             metrics=metrics,
             comments=comments,
             blocks=blocks,
@@ -395,7 +458,6 @@ class ZhihuParser(BaseParser):
             author=author,
             text="" if blocks else _card_text(text, body_html),
             url=url,
-            extra_info=_card_info("想法"),
             metrics=_metrics(
                 ("赞同", payload.get("voteup_count") or payload.get("voteupCount")),
                 ("评论", payload.get("comment_count") or payload.get("commentCount")),

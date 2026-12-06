@@ -7,8 +7,8 @@ from collections.abc import Mapping
 
 import msgspec
 
-from ...utils.utils import format_num
 from ...render.models import Metric, Comment, CommentReply
+from ...core.text_utils import format_num
 
 
 class CdnUrl(msgspec.Struct):

@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from .models import XMedia, XTweet
-from ...sender import ContentItem
-from ...utils.models import TextContent
+from ...core.models import ContentItem, TextContent
 
 
 def media_content(
@@ -43,6 +42,7 @@ def tweet_contents(
     create_video: Callable[..., ContentItem],
     create_dynamic: Callable[[str], ContentItem],
     create_graphic: Callable[[str], ContentItem],
+    translation: str = "",
 ) -> list[ContentItem]:
     contents: list[ContentItem] = []
     if tweet.article_cover_url:
@@ -60,6 +60,8 @@ def tweet_contents(
                 )
                 if item is not None:
                     contents.append(item)
+    elif translation:
+        contents.append(TextContent(f"Grok 翻译：\n{translation}"))
     elif tweet.text:
         contents.append(TextContent(tweet.text))
     for media in tweet.media:
@@ -75,7 +77,9 @@ def tweet_contents(
 
 
 def description_contents(tweet: XTweet, *, translation: str = "") -> list[str]:
-    """收集卡片显示的文本段落。"""
+    """收集卡片显示的文本段落；有译文时仅展示译文。"""
+    if translation:
+        return [f"Grok 翻译：\n{translation}"]
     lines: list[str] = []
     if tweet.article_blocks:
         for block in tweet.article_blocks:
@@ -83,8 +87,6 @@ def description_contents(tweet: XTweet, *, translation: str = "") -> list[str]:
                 lines.append(block.text)
     elif tweet.text:
         lines.append(tweet.text)
-    if translation:
-        lines.append(f"Grok 翻译：\n{translation}")
     return lines
 
 

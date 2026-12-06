@@ -11,8 +11,8 @@ from pydantic_ai import RunContext
 from gsuid_core.ai_core.models import ToolContext
 
 from .summary import extract_first_bilibili_url
-from ...utils.ai_models import AiToolSpec
-from ...utils.exceptions import ParseException, sanitize_error_text
+from ...core.exceptions import ParseException, sanitize_error_text
+from ...integrations.ai_models import AiToolSpec
 
 _BILIBILI_HINT_RE = re.compile(
     r"(?:bilibili\.com|b23\.tv|bili2233\.cn|(?<![0-9A-Za-z])BV[0-9A-Za-z]{8,15}|(?<![0-9A-Za-z])[aA][vV]\d+)",

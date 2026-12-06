@@ -64,15 +64,19 @@ class KugouPlayInfo(Struct):
     albumid: int | str = 0
     req_albumid: int | str = 0
     album_img: str = ""
+    album_name: str = ""
+    imgUrl: str = ""
     bitRate: int | str = 0
     fileName: str = ""
     privilege: int = 0
+    authors: list[KugouShareAuthor] = field(default_factory=list)
     extra: Raw = Raw(b"null")
 
     def __post_init__(self) -> None:
         self.songName = decode_escaped_text(self.songName)
         self.singerName = decode_escaped_text(self.singerName)
         self.author_name = decode_escaped_text(self.author_name)
+        self.album_name = decode_escaped_text(self.album_name)
         self.fileName = decode_escaped_text(self.fileName)
 
 
@@ -240,6 +244,7 @@ class SongMeta:
     album: str = ""
     duration: float = 0.0
     cover_url: str = ""
+    singer_avatar: str = ""
     privilege: int = 0
 
 
@@ -293,6 +298,7 @@ class ResolvedAudio:
     backup_urls: tuple[str, ...]
     quality: QualityOption
     extension: str
+    duration: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

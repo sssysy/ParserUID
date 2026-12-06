@@ -10,7 +10,7 @@ from .models import (
     QSTrackData,
     QSRouterData,
 )
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 ROUTER_DATA_RE = re.compile(
     r'<script\s+async=""\s+data-script-src="modern-inline">'

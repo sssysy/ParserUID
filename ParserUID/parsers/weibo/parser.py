@@ -26,8 +26,8 @@ from .models import (
 )
 from ..config import ParserItemConfig
 from .content import comment_text, clean_status_text, parse_article_blocks
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.models import Platform, ContentItem
+from ...render.blocks import build_card_blocks
 from ...render.models import (
     Author,
     Metric,
@@ -36,8 +36,7 @@ from ...render.models import (
     PreviewCard,
     CommentReply,
 )
-from ...utils.helpers import build_card_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 VISITOR_GEN_URL = "https://passport.weibo.com/visitor/genvisitor"
 VISITOR_URL = "https://passport.weibo.com/visitor/visitor"

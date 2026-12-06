@@ -16,7 +16,7 @@ import qrcode
 from gsuid_core.data_store import get_res_path
 
 from .crypto import ApiProfile, md5_hex, new_guid, random_upper, mid_from_guid, signature_web
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 QR_KEY_URL = "https://login-user.kugou.com/v2/qrcode"
 QR_CHECK_URL = "https://login-user.kugou.com/v2/get_userinfo_qrcode"

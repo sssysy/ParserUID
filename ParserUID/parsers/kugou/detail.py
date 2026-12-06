@@ -15,7 +15,7 @@ from .models import (
     KugouPlayInfo,
 )
 from .request import KugouRequest
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 SONG_INFO_URL = "https://m.kugou.com/app/i/getSongInfo.php"
 MOBILE_UA = (
@@ -89,6 +89,32 @@ def _raw_extra(extra: msgspec.Raw | None) -> Mapping[str, object] | None:
     return value if isinstance(value, Mapping) else None
 
 
+def _normalize_image_url(value: str, *, size: str = "480") -> str:
+    url = value.strip()
+    if not url:
+        return ""
+    if url.startswith("//"):
+        url = f"https:{url}"
+    elif url.startswith("http://"):
+        url = f"https://{url[7:]}"
+    return url.replace("{size}", size)
+
+
+def _extra_duration_seconds(extra: Mapping[str, object] | None) -> float:
+    if extra is None:
+        return 0.0
+    for key in ("128timelength", "320timelength", "sqtimelength", "hightimelength", "timelength"):
+        raw = extra.get(key)
+        value = 0.0
+        if isinstance(raw, (int, float)) and type(raw) is not bool:
+            value = float(raw)
+        elif isinstance(raw, str) and raw.replace(".", "", 1).isdigit():
+            value = float(raw)
+        if value > 0:
+            return value / 1000.0 if value > 10000 else value
+    return 0.0
+
+
 def meta_from_play_info(info: KugouPlayInfo, *, hash_fallback: str = "") -> SongMeta:
     identity = identity_from_play_info(info)
     if not identity.hash:
@@ -102,17 +128,23 @@ def meta_from_play_info(info: KugouPlayInfo, *, hash_fallback: str = "") -> Song
     extra = _raw_extra(info.extra)
     if extra is not None:
         cover = _string(extra.get("union_cover")) or cover
+    singer_avatar = next((item.avatar for item in info.authors if item.avatar), "") or info.imgUrl
     duration = 0.0
     if isinstance(info.timeLength, (int, float)) and type(info.timeLength) is not bool:
         duration = float(info.timeLength)
     elif isinstance(info.timeLength, str) and info.timeLength.replace(".", "", 1).isdigit():
         duration = float(info.timeLength)
+    if duration <= 0:
+        duration = _extra_duration_seconds(extra)
+    album = info.album_name or (_string(extra.get("album_name")) if extra is not None else "")
     return SongMeta(
         identity=identity,
         title=info.songName or info.fileName or "未知歌曲",
         singer=info.author_name or info.singerName or "未知歌手",
+        album=album,
         duration=max(0.0, duration),
-        cover_url=cover.replace("{size}", "480") if cover else "",
+        cover_url=_normalize_image_url(cover),
+        singer_avatar=_normalize_image_url(singer_avatar),
         privilege=info.privilege,
     )
 

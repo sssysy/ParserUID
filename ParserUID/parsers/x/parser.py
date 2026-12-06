@@ -19,11 +19,10 @@ from .models import (
     XUnavailableError,
     decode_response,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
+from ...core.models import Platform, ContentItem
+from ...render.blocks import build_image_blocks
 from ...render.models import Author, Metric, ImageBlock, PreviewCard
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 V2_BEARER = (
     "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
@@ -328,13 +327,14 @@ class XParser(BaseParser):
             ]
         return build_image_blocks(urls, limit=self.card_image_limit)
 
-    def _contents(self, tweet: XTweet) -> list[ContentItem]:
+    def _contents(self, tweet: XTweet, *, translation: str = "") -> list[ContentItem]:
         return tweet_contents(
             tweet,
             create_image=self._create_image,
             create_video=self._create_video,
             create_dynamic=self._create_dynamic,
             create_graphic=self._create_graphic,
+            translation=translation,
         )
 
     async def _build_repost_card(self, tweet: XTweet) -> PreviewCard | None:
@@ -398,7 +398,7 @@ class XParser(BaseParser):
             blocks=self._image_blocks(tweet),
         )
 
-        contents = self._contents(tweet)
+        contents = self._contents(tweet, translation=translation)
         if bool(self.get_config_value("include_quoted_media", "false").lower() == "true"):
             if tweet.quoted is not None:
                 contents.extend(self._contents(tweet.quoted))

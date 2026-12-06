@@ -19,6 +19,7 @@ dependencies = [
 ]
 gscore_auto_upgrade_dep = [
     "jmcomic>=2.7.13,<3.0",
+    "yt-dlp>=2025.1.26",
 ]
 
 

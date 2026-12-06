@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from typing import Literal, ClassVar
+from typing import Literal, ClassVar, TypeAlias
 from dataclasses import dataclass
+
+from .models import BadgeTone, QuoteTone, TextBlockStyle
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,7 @@ class TemplateComment:
 @dataclass(frozen=True, slots=True)
 class TemplateText:
     text: str
+    style: TextBlockStyle = "paragraph"
     kind: ClassVar[Literal["text"]] = "text"
 
 
@@ -57,7 +60,64 @@ class TemplateImageGroup:
     kind: ClassVar[Literal["image_group"]] = "image_group"
 
 
-TemplateBlock = TemplateText | TemplateImageGroup
+@dataclass(frozen=True, slots=True)
+class TemplateKeyValueItem:
+    label: str
+    value: str
+    wide: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateKeyValue:
+    entries: tuple[TemplateKeyValueItem, ...]
+    title: str | None = None
+    kind: ClassVar[Literal["key_value"]] = "key_value"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateBadge:
+    text: str
+    tone: BadgeTone = "neutral"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateBadgeRow:
+    badges: tuple[TemplateBadge, ...]
+    kind: ClassVar[Literal["badges"]] = "badges"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateCode:
+    code: str
+    language: str = ""
+    kind: ClassVar[Literal["code"]] = "code"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateQuote:
+    text: str
+    label: str = ""
+    tone: QuoteTone = "neutral"
+    kind: ClassVar[Literal["quote"]] = "quote"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateTable:
+    headers: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    truncated_rows: int = 0
+    kind: ClassVar[Literal["table"]] = "table"
+
+
+TemplateBlock: TypeAlias = (
+    TemplateText
+    | TemplateImageGroup
+    | TemplateKeyValue
+    | TemplateBadgeRow
+    | TemplateCode
+    | TemplateQuote
+    | TemplateTable
+)
 
 CARD_FOOTER = "Create by GsCore & Power by ParserUID"
 

@@ -15,22 +15,17 @@ from gsuid_core.bot import Bot
 from gsuid_core.logger import logger
 from gsuid_core.models import Event
 from gsuid_core.segment import MessageSegment
-from gsuid_core.data_store import get_res_path
 from gsuid_core.help.model import PluginSV, PluginHelp
 from gsuid_core.help.utils import register_help
 from gsuid_core.help.draw_new_plugin_help import get_new_help
 
 from ..version import version
-from ..utils.registry import (
-    _load_manifest_from_dir,
-    get_builtin_parsers_dir,
-    get_thirdparty_parsers_dir,
-)
+from ..core.paths import ICON_PATH, HELP_ICON_CACHE_DIR
+from ..core.registry import iter_parser_dirs, scan_parser_manifest_entries
 
 _HELP_DIR = Path(__file__).resolve().parent
 _HELP_DATA = _HELP_DIR / "help.json"
 TEXTURE_PATH = _HELP_DIR / "texture2d"
-ICON = _HELP_DIR.parent.parent / "ICON.png"
 
 _BANNER_SUB_TEXT = "全功能链接自动解析插件"
 _ADMIN_PM = 1
@@ -92,7 +87,7 @@ def sync_icon_path() -> Path:
     - 禁止解析器提供通用.png，如有则跳过并记录告警
     - 图标名冲突时，以后扫描/加载的解析器图标覆盖为准
     """
-    target_dir = get_res_path("ParserUID") / "icon_path"
+    target_dir = HELP_ICON_CACHE_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
     for existing in target_dir.iterdir():
         if existing.is_file():
@@ -107,27 +102,19 @@ def sync_icon_path() -> Path:
             final_icons[icon.name] = icon
 
     # 2. 内置与第三方解析器
-    builtin_dir = get_builtin_parsers_dir()
-    thirdparty_dir = get_thirdparty_parsers_dir()
-
-    for is_thirdparty, root_dir in ((False, builtin_dir), (True, thirdparty_dir)):
-        if not root_dir.is_dir():
+    for _is_thirdparty, child in iter_parser_dirs():
+        parser_icon_dir = child / "icon_path"
+        if not parser_icon_dir.is_dir():
             continue
-        for child in sorted(root_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(("_", ".")):
+        for icon in sorted(parser_icon_dir.glob("*.png")):
+            if icon.name == "通用.png":
+                logger.warning(f"[Parser·帮助] 解析器 {child.name} 提供了被禁止的 '通用.png'，已被忽略")
                 continue
-            parser_icon_dir = child / "icon_path"
-            if not parser_icon_dir.is_dir():
-                continue
-            for icon in sorted(parser_icon_dir.glob("*.png")):
-                if icon.name == "通用.png":
-                    logger.warning(f"[Parser·帮助] 解析器 {child.name} 提供了被禁止的 '通用.png'，已被忽略")
-                    continue
-                if icon.name in final_icons:
-                    logger.debug(
-                        f"[Parser·帮助] 图标 {icon.name} 被后续解析器覆盖 | from={final_icons[icon.name]} to={icon}"
-                    )
-                final_icons[icon.name] = icon
+            if icon.name in final_icons:
+                logger.debug(
+                    f"[Parser·帮助] 图标 {icon.name} 被后续解析器覆盖 | from={final_icons[icon.name]} to={icon}"
+                )
+            final_icons[icon.name] = icon
 
     # 3. 复制到聚合目录
     for name, src in final_icons.items():
@@ -170,42 +157,31 @@ def _load_help_data(pm: int) -> dict[str, PluginHelp]:
             )
 
     # 2. 扫描已注册各解析器的 help.json
-    builtin_dir = get_builtin_parsers_dir()
-    thirdparty_dir = get_thirdparty_parsers_dir()
-
-    for is_thirdparty, root_dir in ((False, builtin_dir), (True, thirdparty_dir)):
-        if not root_dir.is_dir():
+    for child, manifest in scan_parser_manifest_entries():
+        help_file = child / "help.json"
+        if not help_file.is_file():
             continue
-        for child in sorted(root_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(("_", ".")):
+        try:
+            raw_parser_help = json.loads(help_file.read_text(encoding="utf-8"))
+            if not isinstance(raw_parser_help, dict):
                 continue
-            help_file = child / "help.json"
-            if not help_file.is_file():
+            raw_data = raw_parser_help.get("data")
+            if not isinstance(raw_data, list):
                 continue
-            manifest = _load_manifest_from_dir(child)
-            if manifest is None:
-                continue
-            try:
-                raw_parser_help = json.loads(help_file.read_text(encoding="utf-8"))
-                if not isinstance(raw_parser_help, dict):
-                    continue
-                raw_data = raw_parser_help.get("data")
-                if not isinstance(raw_data, list):
-                    continue
-                items: list[PluginSV] = []
-                for raw_item in raw_data:
-                    if isinstance(raw_item, dict):
-                        sv = _parse_sv_item(raw_item)
-                        if sv is not None and (pm <= _ADMIN_PM or not sv["need_admin"]):
-                            items.append(sv)
-                if items:
-                    title = f"{manifest.display_name}解析命令"
-                    desc = f"由 {manifest.display_name} 解析器提供的命令"
-                    visible[title] = PluginHelp(desc=desc, data=items)
-            except Exception as exc:
-                logger.warning(
-                    f"[Parser·帮助] 解析器帮助加载失败 | name={child.name} | error={type(exc).__name__}",
-                )
+            items: list[PluginSV] = []
+            for raw_item in raw_data:
+                if isinstance(raw_item, dict):
+                    sv = _parse_sv_item(raw_item)
+                    if sv is not None and (pm <= _ADMIN_PM or not sv["need_admin"]):
+                        items.append(sv)
+            if items:
+                title = f"{manifest.display_name}解析命令"
+                desc = f"由 {manifest.display_name} 解析器提供的命令"
+                visible[title] = PluginHelp(desc=desc, data=items)
+        except Exception as exc:
+            logger.warning(
+                f"[Parser·帮助] 解析器帮助加载失败 | name={child.name} | error={type(exc).__name__}",
+            )
 
     return visible
 
@@ -213,7 +189,7 @@ def _load_help_data(pm: int) -> dict[str, PluginHelp]:
 def _load_textures() -> _Textures:
     """加载帮助图素材；PIL 解码是阻塞操作，统一放线程里。"""
     return _Textures(
-        icon=Image.open(ICON).convert("RGBA"),
+        icon=Image.open(ICON_PATH).convert("RGBA"),
         banner=Image.open(TEXTURE_PATH / "banner_bg.png").convert("RGBA"),
         bg=Image.open(TEXTURE_PATH / "bg.png").convert("RGBA"),
         cag=Image.open(TEXTURE_PATH / "cag_bg.png").convert("RGBA"),
@@ -256,5 +232,5 @@ try:
 except Exception as _sync_exc:
     logger.warning(f"[Parser·帮助] 启动初始化图标聚合失败 | error={type(_sync_exc).__name__}")
 
-if ICON.is_file():
-    register_help("ParserUID", f"{PREFIX}帮助", Image.open(ICON))
+if ICON_PATH.is_file():
+    register_help("ParserUID", f"{PREFIX}帮助", Image.open(ICON_PATH))

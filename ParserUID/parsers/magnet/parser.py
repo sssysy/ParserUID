@@ -7,7 +7,6 @@ import asyncio
 from typing import ClassVar
 from pathlib import Path
 from urllib.parse import urlsplit
-from collections.abc import Sequence
 
 import httpx
 import msgspec
@@ -17,11 +16,19 @@ from gsuid_core.logger import logger
 
 from ..base import BaseParser, handle
 from .models import MagnetInfoResponse
-from ...sender import ContentItem
-from ...utils.models import Platform, ImageContent
-from ...render.models import CardBlock, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException, DownloadException
+from ...core.models import Platform, ContentItem, ImageContent
+from ...render.blocks import build_image_blocks
+from ...render.models import (
+    BadgeItem,
+    CardBlock,
+    CodeBlock,
+    ImageBlock,
+    KeyValueItem,
+    BadgeRowBlock,
+    KeyValueBlock,
+)
+from ...core.exceptions import ParseException, DownloadException
+from ...delivery.models import DeliveryPlan
 
 API_URL = "https://whatslink.info/api/v1/link"
 SCREENSHOT_HOST = "whatslink.info"
@@ -164,7 +171,7 @@ class MagnetParser(BaseParser):
         return contents
 
     @handle("magnet", r"""magnet:\?(?P<query>[^\s<>"']+)""")
-    async def _parse_magnet(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_magnet(self, searched: re.Match[str]) -> DeliveryPlan:
         magnet = searched.group(0)
         data = await self._fetch_info(magnet)
 
@@ -173,29 +180,52 @@ class MagnetParser(BaseParser):
         size = format_size(data.size)
         image_urls = extract_screenshot_urls(data)
         mode = self.get_config_value("image_send_mode", "original")
+        mode_labels = {"original": "原图预览", "blur": "模糊保护", "none": "仅元信息"}
+        mode_label = mode_labels[mode] if mode in mode_labels else mode
 
         cover: Path | None = None
         cover_url: str | None = None
-        blocks: tuple[CardBlock, ...] = ()
+        image_blocks: tuple[CardBlock, ...] = ()
         if image_urls and mode == "original":
             cover_url = next(iter(image_urls), None)
-            blocks = build_image_blocks(image_urls, limit=self.card_image_limit)
+            image_blocks = build_image_blocks(image_urls, limit=self.card_image_limit)
         elif image_urls and mode == "blur":
-            cover, blocks = await self._prepare_blurred_blocks(image_urls)
+            cover, image_blocks = await self._prepare_blurred_blocks(image_urls)
+
+        magnet_display = magnet if len(magnet) <= 120 else f"{magnet[:117]}..."
+        blocks: list[CardBlock] = [
+            BadgeRowBlock(
+                badges=(
+                    BadgeItem(file_type, "info"),
+                    BadgeItem(size, "success"),
+                    BadgeItem(mode_label, "neutral"),
+                )
+            ),
+            KeyValueBlock(
+                title="资源信息",
+                entries=(
+                    KeyValueItem("磁链类型", file_type),
+                    KeyValueItem("文件大小", size),
+                    KeyValueItem("预览截图", f"{len(image_urls)} 张"),
+                    KeyValueItem("预览模式", mode_label),
+                ),
+            ),
+            CodeBlock(magnet_display),
+            *image_blocks,
+        ]
 
         text = f"标题：{title}\n\n磁链类型：{file_type}\n\n文件大小：{size}"
-        await self.send_info(
+        card = self.build_card(
             title=title,
             card_type="common",
-            text=text,
             url=magnet,
             cover=cover,
             cover_url=cover_url,
-            blocks=blocks,
+            blocks=tuple(blocks),
             extra_info=f"预览图：{len(image_urls)} 张",
         )
 
         items: list[ContentItem] = [self.create_text_content(text)]
         if image_urls and mode in {"blur", "original"}:
             items.extend(self._image_contents(image_urls, blur=mode == "blur"))
-        return self.result(items)
+        return self.plan(card=card, items=items)

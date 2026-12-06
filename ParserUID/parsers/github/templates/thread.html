@@ -1,0 +1,120 @@
+{% extends "_base.html" %}
+{% block extra_style %}
+        .timeline{padding:16px 26px 12px}
+        .comment-box{border:1px solid #d1d9e0;border-radius:8px;overflow:hidden;margin-bottom:12px;background:#ffffff}
+        .comment-box:last-child{margin-bottom:0}
+        .comment-box-author{border-color:#b6d4fe}
+        .comment-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:#f6f8fa;border-bottom:1px solid #eaeef2}
+        .comment-box-author .comment-head{background:#f0f6ff;border-bottom-color:#d8e6fb}
+        .comment-user{display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:nowrap}
+        .comment-avatar{width:22px;height:22px;border-radius:11px;display:block;flex:0 0 22px;border:1px solid #d1d9e0;background:#ffffff}
+        .comment-name{font-size:12.5px;font-weight:700;color:#1f2328;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .role-badge{padding:1px 6px;border:1px solid #d1d9e0;border-radius:999px;font-size:10px;font-weight:600;color:#59636e;background:#ffffff;white-space:nowrap;flex:0 0 auto}
+        .role-badge-author{border-color:#b6d4fe;color:#0969da}
+        .comment-time{font-size:11px;color:#59636e;flex:0 0 auto}
+        .comment-md{padding:10px 13px;background:#ffffff}
+        .comment-md .md-p{font-size:12.8px;line-height:1.62;margin:5px 0}
+        .comment-md .md-p:first-child{margin-top:0}
+        .comment-md .md-p:last-child{margin-bottom:0}
+        .comment-md .md-li{font-size:12.8px;line-height:1.58}
+        .comment-images{display:flex;flex-direction:column;gap:8px;padding:0 13px 12px;background:#ffffff}
+        .comment-images.no-text{padding-top:12px}
+        .comment-images img{display:block;width:100%;height:auto;border-radius:6px;border:1px solid #eaeef2}
+        .reactions-row{display:flex;flex-wrap:wrap;gap:6px;padding:0 13px 10px;background:#ffffff}
+        .reaction-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid #d1d9e0;border-radius:999px;background:#f6f8fa;font-size:11px;color:#1f2328;font-weight:600}
+
+        .tl-event{display:flex;align-items:flex-start;gap:10px;padding:6px 6px 12px 10px;margin-left:14px;border-left:2px solid #d1d9e0}
+        .tl-dot{width:14px;height:14px;border-radius:7px;margin-left:-18px;margin-top:2px;flex:0 0 14px;background:#6e7781;border:2.5px solid #ffffff}
+        .tl-dot-commit{background:#6e7781}
+        .tl-dot-merged{background:#8250df}
+        .tl-dot-closed{background:#8250df}
+        .tl-dot-open{background:#1a7f37}
+        .tl-dot-approved{background:#1a7f37}
+        .tl-dot-changes{background:#cf222e}
+        .tl-main{min-width:0;flex:1}
+        .tl-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+        .tl-actor-wrap{display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap}
+        .tl-avatar{width:16px;height:16px;border-radius:8px;display:block;flex:0 0 16px;border:1px solid #d1d9e0;background:#ffffff}
+        .tl-actor{font-size:12px;font-weight:700;color:#1f2328}
+        .tl-action{font-size:12px;color:#59636e}
+        .tl-time{font-size:11px;color:#656d76;flex:0 0 auto}
+        .tl-detail{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;padding:5px 9px;border-radius:6px;background:#f6f8fa;border:1px solid #eaeef2}
+        .tl-msg{font-size:11.5px;color:#24292f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+        .tl-sha{font-family:Consolas,"Courier New",monospace;font-size:11px;color:#0969da;background:#ddf4ff;padding:1px 6px;border-radius:4px;flex:0 0 auto}
+{% endblock %}
+{% block meta_sub %}
+    {% if (data.branch_base and data.branch_head) or data.labels %}
+        <div class="meta-sub">
+            {% if data.branch_base and data.branch_head %}
+                <span class="branch-chip">{{ data.branch_base }} <span class="branch-arrow">←</span> {{ data.branch_head }}</span>
+            {% endif %}
+            {% for lbl in data.labels %}
+                <span class="issue-label" style="background:{{ lbl.bg_hex }};color:{{ lbl.fg_hex }}">{{ lbl.name }}</span>
+            {% endfor %}
+        </div>
+    {% endif %}
+{% endblock %}
+{% block main_body %}
+    {% if data.timeline %}
+        <div class="timeline">
+            {% for item in data.timeline %}
+                {% if item.kind == "comment" %}
+                    <div class="comment-box {% if item.is_author %}comment-box-author{% endif %}">
+                        <div class="comment-head">
+                            <div class="comment-user">
+                                {% if item.avatar_key and item.avatar_key in assets %}
+                                    <img class="comment-avatar" src="{{ assets[item.avatar_key] }}" alt="">
+                                {% endif %}
+                                <span class="comment-name">{{ item.author_name }}</span>
+                                {% for badge in item.role_badges %}
+                                    <span class="role-badge {% if badge == 'Author' %}role-badge-author{% endif %}">{{ badge }}</span>
+                                {% endfor %}
+                            </div>
+                            {% if item.timestamp %}<span class="comment-time">{{ item.timestamp }}</span>{% endif %}
+                        </div>
+                        {% if item.blocks %}
+                            <div class="comment-md">{{ render_blocks(item.blocks) }}</div>
+                        {% endif %}
+                        {% set valid_imgs = item.image_keys | select("in", assets) | list %}
+                        {% if valid_imgs %}
+                            <div class="comment-images {% if not item.blocks %}no-text{% endif %}">
+                                {% for img_key in valid_imgs %}<img src="{{ assets[img_key] }}" alt="">{% endfor %}
+                            </div>
+                        {% elif not item.blocks %}
+                            <div class="comment-md"><div class="md-p">（暂无文字内容）</div></div>
+                        {% endif %}
+                        {% if item.reactions %}
+                            <div class="reactions-row">
+                                {% for rx in item.reactions %}
+                                    <span class="reaction-pill">{{ rx.emoji }} {{ rx.count }}</span>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+                {% else %}
+                    <div class="tl-event">
+                        <div class="tl-dot tl-dot-{{ item.tone }}"></div>
+                        <div class="tl-main">
+                            <div class="tl-line">
+                                <div class="tl-actor-wrap">
+                                    {% if item.avatar_key and item.avatar_key in assets %}
+                                        <img class="tl-avatar" src="{{ assets[item.avatar_key] }}" alt="">
+                                    {% endif %}
+                                    {% if item.actor_name %}<span class="tl-actor">{{ item.actor_name }}</span>{% endif %}
+                                    <span class="tl-action">{{ item.action_text }}</span>
+                                </div>
+                                {% if item.timestamp %}<span class="tl-time">{{ item.timestamp }}</span>{% endif %}
+                            </div>
+                            {% if item.detail or item.ref_code %}
+                                <div class="tl-detail">
+                                    <span class="tl-msg">{{ item.detail }}</span>
+                                    {% if item.ref_code %}<span class="tl-sha">{{ item.ref_code }}</span>{% endif %}
+                                </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                {% endif %}
+            {% endfor %}
+        </div>
+    {% endif %}
+{% endblock %}

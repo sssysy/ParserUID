@@ -4,8 +4,8 @@ import re
 
 import msgspec
 
-from ...utils.utils import format_num
 from ...render.models import Comment, CommentReply
+from ...core.text_utils import format_num
 
 _EMOTE_RE = re.compile(r"\[[^\[\]\n]{1,32}\]")
 _LOCATION_PREFIX = "IP属地："

@@ -11,7 +11,7 @@ import httpx
 
 from .auth import KugouCredential
 from .crypto import ApiProfile, signature_android
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 DEFAULT_HOST = "https://gateway.kugou.com"
 ANDROID_UA = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"

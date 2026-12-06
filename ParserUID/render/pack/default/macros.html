@@ -34,7 +34,7 @@
     {% endfor %}
 {%- endmacro %}
 
-{% macro render_comment(comment) -%}
+{% macro render_comment(comment, icon_color="") -%}
     <article class="comment">
         {{ render_avatar(comment.avatar_uri, "comment-avatar") }}
         <div class="comment-main">
@@ -45,10 +45,10 @@
                     {% if comment.timestamp %}<span>{{ comment.timestamp }}</span>{% endif %}
                     {% if comment.location %}<span>{{ comment.location }}</span>{% endif %}
                     {% if comment.like_count %}
-                        <span>{{ render_metric_icon(comment.like_icon_uri) }}{{ comment.like_count }}</span>
+                        <span>{{ render_metric_icon(comment.like_icon_uri, icon_color) }}{{ comment.like_count }}</span>
                     {% endif %}
                     {% if comment.reply_count %}
-                        <span>{{ render_metric_icon(comment.reply_icon_uri) }}{{ comment.reply_count }}</span>
+                        <span>{{ render_metric_icon(comment.reply_icon_uri, icon_color) }}{{ comment.reply_count }}</span>
                     {% endif %}
                 </div>
             {% endif %}
@@ -58,10 +58,7 @@
                         <div class="comment reply-comment">
                             {{ render_avatar(reply.avatar_uri, "comment-avatar") }}
                             <div class="comment-main">
-                                <div class="comment-head">
-                                    {{ reply.author_name }}
-                                    {% if reply.parent_author %}<span class="reply-to"> 回复 @{{ reply.parent_author }}</span>{% endif %}
-                                </div>
+                                <div class="comment-head">{{ reply.author_name }}{% if reply.parent_author %}<span class="reply-to"> 回复 @{{ reply.parent_author }}</span>{% endif %}</div>
                                 <div class="comment-copy">{{ reply.text }}</div>
                             </div>
                         </div>
@@ -72,22 +69,28 @@
     </article>
 {%- endmacro %}
 
-{% macro render_comments(comments) -%}
+{% macro render_comments(comments, icon_color="") -%}
     {% if comments %}
         <section class="comments">
             <div class="comments-title">评论</div>
-            {% for comment in comments %}{{ render_comment(comment) }}{% endfor %}
+            {% for comment in comments %}{{ render_comment(comment, icon_color) }}{% endfor %}
         </section>
     {% endif %}
 {%- endmacro %}
 
 {% macro render_image_group(group) -%}
     {% if group.layout == "single" %}
-        <div class="single-image"><img src="{{ group.images[0].uri }}" width="{{ group.images[0].width }}" height="{{ group.images[0].height }}" alt=""></div>
+        <div class="single-image">
+            <img src="{{ group.images[0].uri }}" width="{{ group.images[0].width }}" height="{{ group.images[0].height }}" alt="">
+            {% if group.images[0].caption %}<div class="image-caption">{{ group.images[0].caption }}</div>{% endif %}
+        </div>
     {% elif group.layout == "stacked" %}
         <div class="stacked-images">
             {% for image in group.images %}
-                <img src="{{ image.uri }}" width="{{ image.width }}" height="{{ image.height }}" alt="">
+                <div>
+                    <img src="{{ image.uri }}" width="{{ image.width }}" height="{{ image.height }}" alt="">
+                    {% if image.caption %}<div class="image-caption">{{ image.caption }}</div>{% endif %}
+                </div>
             {% endfor %}
         </div>
     {% else %}
@@ -103,10 +106,68 @@
     {% endif %}
 {%- endmacro %}
 
-{% macro render_body(blocks) -%}
+{% macro render_body(blocks, quote_note_icon_uri="", quote_warning_icon_uri="") -%}
     {% for block in blocks %}
         {% if block.kind == "text" %}
-            <div class="block-text">{{ block.text }}</div>
+            {% if block.style == "heading1" %}
+                <div class="block-heading-1">{{ block.text }}</div>
+            {% elif block.style == "heading2" %}
+                <div class="block-heading-2">{{ block.text }}</div>
+            {% elif block.style == "heading3" %}
+                <div class="block-heading-3">{{ block.text }}</div>
+            {% else %}
+                <div class="block-text">{{ block.text }}</div>
+            {% endif %}
+        {% elif block.kind == "badges" %}
+            <div class="badge-row">
+                {% for badge in block.badges %}
+                    <span class="badge {% if badge.tone != 'neutral' %}badge-{{ badge.tone }}{% endif %}">{{ badge.text }}</span>
+                {% endfor %}
+            </div>
+        {% elif block.kind == "key_value" %}
+            <div class="kv-card">
+                {% if block.title %}<div class="kv-title">{{ block.title }}</div>{% endif %}
+                <div class="kv-grid">
+                    {% for item in block.entries %}
+                        <div class="kv-item {% if item.wide %}kv-item-wide{% endif %}">
+                            <div class="kv-label">{{ item.label }}</div>
+                            <div class="kv-value">{{ item.value }}</div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+        {% elif block.kind == "code" %}
+            <div class="code-block">{{ block.code }}</div>
+        {% elif block.kind == "quote" %}
+            <div class="quote-block {% if block.tone != 'neutral' %}quote-{{ block.tone }}{% endif %}">
+                {% if block.label %}
+                    <div class="quote-label">
+                        {% if block.tone in ('note', 'tip') and quote_note_icon_uri %}
+                            <span class="quote-icon" style="-webkit-mask-image:url('{{ quote_note_icon_uri }}');mask-image:url('{{ quote_note_icon_uri }}')"></span>
+                        {% elif block.tone in ('warning', 'danger') and quote_warning_icon_uri %}
+                            <span class="quote-icon" style="-webkit-mask-image:url('{{ quote_warning_icon_uri }}');mask-image:url('{{ quote_warning_icon_uri }}')"></span>
+                        {% endif %}
+                        <span>{{ block.label }}</span>
+                    </div>
+                {% endif %}
+                <div class="quote-text">{{ block.text }}</div>
+            </div>
+        {% elif block.kind == "table" %}
+            <div class="table-wrap">
+                <table class="data-table">
+                    {% if block.headers %}
+                        <thead><tr>{% for h in block.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+                    {% endif %}
+                    <tbody>
+                        {% for row in block.rows %}
+                            <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% if block.truncated_rows > 0 %}
+                    <div class="table-more">… 其余 {{ block.truncated_rows }} 行已省略</div>
+                {% endif %}
+            </div>
         {% else %}
             {{ render_image_group(block) }}
         {% endif %}
@@ -119,7 +180,7 @@
     {% endif %}
 {%- endmacro %}
 
-{% macro render_repost(card) -%}
+{% macro render_repost(card, quote_note_icon_uri="", quote_warning_icon_uri="") -%}
     {% if card %}
         <div class="repost">
             <div class="repost-head">
@@ -132,7 +193,7 @@
             {% if card.title %}<div class="repost-title">{{ card.title }}</div>{% endif %}
             <div class="repost-copy">{{ card.text or card.title }}</div>
             {{ render_hero(card) }}
-            {{ render_body(card.blocks) }}
+            {{ render_body(card.blocks, quote_note_icon_uri, quote_warning_icon_uri) }}
         </div>
     {% endif %}
 {%- endmacro %}

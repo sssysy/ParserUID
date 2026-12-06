@@ -1,31 +1,33 @@
+"""皮肤与渲染运行时共用的 PIL 图像处理算子。"""
+
 from __future__ import annotations
 
 import io
 import base64
-import hashlib
-from typing import Literal, BinaryIO
+import functools
+from typing import Final, Literal
 from pathlib import Path
-from collections.abc import Iterator
 
 from PIL import Image, ImageOps, ImageDraw, ImageFilter, ImageEnhance
 
-MAX_SOURCE_BYTES = 16 * 1024 * 1024
-MAX_SOURCE_EDGE = 2400
-MAX_RENDER_EDGE = 8192
+MAX_SOURCE_BYTES: Final = 16 * 1024 * 1024
+MAX_SOURCE_EDGE: Final = 2400
+MAX_RENDER_EDGE: Final = 8192
 
 IconName = Literal[
     "eye",
     "heart",
     "comment",
+    "reply",
+    "follow",
+    "fans",
+    "bookmark",
     "star",
     "play",
     "clock",
     "share",
     "coin",
 ]
-# 指标图标固定使用同一画布，避免不同素材视觉尺寸不一致。
-METRIC_ICON_CANVAS = 64
-METRIC_ICON_ARTWORK = 52
 
 
 def encode_png(image: Image.Image) -> bytes:
@@ -39,10 +41,7 @@ def data_uri(image: Image.Image) -> str:
     """返回 PNG 格式的 data URI，不暴露本地路径。"""
     if max(image.size) > MAX_RENDER_EDGE:
         image = image.copy()
-        image.thumbnail(
-            (MAX_RENDER_EDGE, MAX_RENDER_EDGE),
-            Image.Resampling.LANCZOS,
-        )
+        image.thumbnail((MAX_RENDER_EDGE, MAX_RENDER_EDGE), Image.Resampling.LANCZOS)
     encoded = encode_png(image)
     return f"data:image/png;base64,{base64.b64encode(encoded).decode('ascii')}"
 
@@ -54,23 +53,14 @@ def data_uri_svg(source: str) -> str:
 
 
 def metric_icon_source(path: Path) -> Image.Image:
-    """把指标图标统一到固定画布，保留原色和透明边距。"""
+    """把指标图标统一到 64x64 画布，保留原色和透明边距。"""
     image = read_rgba(path)
-    contained = ImageOps.contain(
-        image,
-        (METRIC_ICON_ARTWORK, METRIC_ICON_ARTWORK),
-        method=Image.Resampling.LANCZOS,
-    )
-    canvas = Image.new("RGBA", (METRIC_ICON_CANVAS, METRIC_ICON_CANVAS), (0, 0, 0, 0))
-    left = (METRIC_ICON_CANVAS - contained.width) // 2
-    top = (METRIC_ICON_CANVAS - contained.height) // 2
+    contained = ImageOps.contain(image, (52, 52), method=Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    left = (64 - contained.width) // 2
+    top = (64 - contained.height) // 2
     canvas.alpha_composite(contained, (left, top))
     return canvas
-
-
-def metric_svg_mask(source: str) -> str:
-    """把 SVG 源码写入模板可用的 mask data URI。"""
-    return data_uri_svg(source)
 
 
 def read_rgba(path: Path) -> Image.Image:
@@ -84,33 +74,8 @@ def read_rgba(path: Path) -> Image.Image:
         source.seek(0)
         image = ImageOps.exif_transpose(source).convert("RGBA")
     if max(image.size) > MAX_SOURCE_EDGE:
-        image.thumbnail(
-            (MAX_SOURCE_EDGE, MAX_SOURCE_EDGE),
-            Image.Resampling.LANCZOS,
-        )
+        image.thumbnail((MAX_SOURCE_EDGE, MAX_SOURCE_EDGE), Image.Resampling.LANCZOS)
     return image
-
-
-def file_digest(path: Path) -> str:
-    """返回渲染缓存使用的内容摘要。"""
-    if not path.is_file():
-        raise FileNotFoundError(f"图片不可用：{path}")
-    stat = path.stat()
-    if stat.st_size <= 0 or stat.st_size > MAX_SOURCE_BYTES:
-        raise ValueError(f"图片大小超出允许范围：{stat.st_size}")
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in _chunks(handle):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _chunks(handle: BinaryIO) -> Iterator[bytes]:
-    while True:
-        chunk = handle.read(1024 * 1024)
-        if not chunk:
-            return
-        yield chunk
 
 
 def fit_cover(image: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -128,11 +93,7 @@ def fit_width(image: Image.Image, width: int) -> Image.Image:
 
 def fit_contain(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     """等比缩放到指定尺寸内，不裁切图片。"""
-    contained = ImageOps.contain(
-        image,
-        size,
-        method=Image.Resampling.LANCZOS,
-    )
+    contained = ImageOps.contain(image, size, method=Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", size, (0, 0, 0, 0))
     left = (size[0] - contained.width) // 2
     top = (size[1] - contained.height) // 2
@@ -210,17 +171,17 @@ def grid_overlay(size: tuple[int, int], step: int) -> Image.Image:
     return overlay
 
 
+@functools.lru_cache(maxsize=16)
 def empty_image_placeholder(size: tuple[int, int]) -> str:
-    """卡片没有可用图片时，生成中性占位图。"""
-    image = Image.new("RGBA", size, (241, 245, 249, 255))
-    draw = ImageDraw.Draw(image)
-    draw.line((0, 0, size[0], size[1]), fill=(226, 232, 240, 255), width=2)
-    draw.line((size[0], 0, 0, size[1]), fill=(226, 232, 240, 255), width=2)
+    """卡片没有可用图片时，返回内置透明「无封面」占位图 data URI。"""
+    image = read_rgba(Path(__file__).with_name("texture2d") / "no_cover.png")
+    if image.size != size:
+        image = fit_contain(image, size)
     return data_uri(image)
 
 
 def icon(name: IconName, color: tuple[int, int, int, int], size: int = 64) -> Image.Image:
-    """按指定尺寸绘制一个图标。"""
+    """按指定尺寸绘制内置矢量图标。"""
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image, "RGBA")
     scale = size / 64
@@ -234,33 +195,12 @@ def icon(name: IconName, color: tuple[int, int, int, int], size: int = 64) -> Im
     elif name == "heart":
         draw.ellipse((point(8), point(13), point(32), point(37)), fill=color)
         draw.ellipse((point(32), point(13), point(56), point(37)), fill=color)
-        draw.polygon(
-            (
-                (point(10), point(31)),
-                (point(54), point(31)),
-                (point(32), point(56)),
-            ),
-            fill=color,
-        )
+        draw.polygon(((point(10), point(31)), (point(54), point(31)), (point(32), point(56))), fill=color)
     elif name == "comment":
-        draw.rounded_rectangle(
-            (point(7), point(10), point(57), point(46)),
-            radius=point(14),
-            fill=color,
-        )
-        draw.polygon(
-            (
-                (point(18), point(43)),
-                (point(22), point(58)),
-                (point(34), point(45)),
-            ),
-            fill=color,
-        )
+        draw.rounded_rectangle((point(7), point(10), point(57), point(46)), radius=point(14), fill=color)
+        draw.polygon(((point(18), point(43)), (point(22), point(58)), (point(34), point(45))), fill=color)
         for x in (23, 32, 41):
-            draw.ellipse(
-                (point(x - 3), point(25), point(x + 3), point(31)),
-                fill=(255, 255, 255, 255),
-            )
+            draw.ellipse((point(x - 3), point(25), point(x + 3), point(31)), fill=(255, 255, 255, 255))
     elif name == "star":
         draw.polygon(
             (
@@ -278,14 +218,7 @@ def icon(name: IconName, color: tuple[int, int, int, int], size: int = 64) -> Im
             fill=color,
         )
     elif name == "play":
-        draw.polygon(
-            (
-                (point(22), point(10)),
-                (point(56), point(32)),
-                (point(22), point(54)),
-            ),
-            fill=color,
-        )
+        draw.polygon(((point(22), point(10)), (point(56), point(32)), (point(22), point(54))), fill=color)
     elif name == "clock":
         draw.ellipse((point(5), point(5), point(59), point(59)), outline=color, width=max(2, point(6)))
         draw.line(
@@ -300,4 +233,9 @@ def icon(name: IconName, color: tuple[int, int, int, int], size: int = 64) -> Im
         draw.ellipse((point(43), point(43), point(59), point(59)), fill=color)
         draw.line((point(19), point(29), point(46), point(15)), fill=color, width=max(2, point(6)))
         draw.line((point(19), point(37), point(46), point(51)), fill=color, width=max(2, point(6)))
+    elif name == "coin":
+        draw.ellipse((point(6), point(6), point(58), point(58)), outline=color, width=max(2, point(6)))
+        draw.line((point(22), point(22), point(42), point(22)), fill=color, width=max(2, point(5)))
+        draw.line((point(32), point(22), point(32), point(46)), fill=color, width=max(2, point(5)))
+        draw.line((point(20), point(34), point(44), point(34)), fill=color, width=max(2, point(5)))
     return image

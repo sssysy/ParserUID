@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+from typing import Final
 from pathlib import Path
-from collections.abc import Mapping
 
-import httpx
+from gsuid_core.pool import to_thread
 
-from ...models import Author, Metric, Comment, TextBlock, PreviewCard
+from ...models import (
+    Author,
+    Metric,
+    Comment,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    TableBlock,
+    PreviewCard,
+    BadgeRowBlock,
+    KeyValueBlock,
+)
 from ...helpers import (
     IconName,
     circle,
@@ -24,33 +36,24 @@ from ...helpers import (
 from ...registry import DEFAULT_METRIC_COLOR
 from ...template_data import (
     TemplateCard,
+    TemplateCode,
     TemplateText,
+    TemplateBadge,
+    TemplateBlock,
     TemplateImage,
+    TemplateQuote,
     TemplateReply,
+    TemplateTable,
     TemplateMetric,
     TemplateComment,
+    TemplateBadgeRow,
+    TemplateKeyValue,
     TemplateImageGroup,
+    TemplateKeyValueItem,
 )
-from ....utils.downloader import download_image
-from ....utils.exceptions import DownloadException
 
-CARD_WIDTH = 620
-CARD_OUTPUT_WIDTH = 1000
-VIDEO_WIDTH = 1000
-METRIC_ICON_DIR = Path(__file__).with_name("metrics")
-
-
-async def _download_with_headers(
-    url: str,
-    headers: Mapping[str, str],
-    *,
-    proxy: str | None,
-) -> Path:
-    return await download_image(
-        url,
-        headers=dict(headers) if headers else None,
-        proxy=proxy,
-    )
+VIDEO_WIDTH: Final = 1000
+METRIC_ICON_DIR: Final = Path(__file__).with_name("metrics")
 
 
 def _metric_icon_name(label: str) -> IconName:
@@ -58,23 +61,25 @@ def _metric_icon_name(label: str) -> IconName:
         "阅读": "eye",
         "观看": "eye",
         "浏览": "eye",
+        "查看": "eye",
         "播放": "play",
         "点赞": "heart",
         "获赞": "heart",
         "喜欢": "heart",
+        "赞同": "heart",
         "评论": "comment",
+        "回复": "reply",
         "收藏": "star",
         "追番": "star",
+        "书签": "bookmark",
         "分享": "share",
+        "转推": "share",
         "投币": "coin",
-        "粉丝": "heart",
-        "关注": "heart",
+        "粉丝": "fans",
+        "关注": "follow",
+        "时长": "clock",
     }
     return lookup[label] if label in lookup else "eye"
-
-
-def _icon_dark(name: IconName) -> str:
-    return _svg_uri(name)
 
 
 def _svg_uri(name: IconName) -> str:
@@ -82,8 +87,9 @@ def _svg_uri(name: IconName) -> str:
     return data_uri_svg(path.read_text(encoding="utf-8"))
 
 
-def _metric_icon(metric: Metric, *, dark: bool, metric_color: str) -> TemplateMetric:
-    del dark
+def _metric_icon(metric: Metric, *, metric_color: str) -> TemplateMetric:
+    if not metric.show_icon:
+        return TemplateMetric(label=metric.label, value=metric.value)
     path = metric.icon_path
     if path is None:
         path = METRIC_ICON_DIR / f"{_metric_icon_name(metric.label)}.svg"
@@ -103,42 +109,28 @@ def _metric_icon(metric: Metric, *, dark: bool, metric_color: str) -> TemplateMe
     )
 
 
-def _metric_template(metric: Metric, *, dark: bool, metric_color: str = DEFAULT_METRIC_COLOR) -> TemplateMetric:
-    return _metric_icon(metric, dark=dark, metric_color=metric_color)
+def _read_local_image(path: Path | None) -> Path | None:
+    return path if path is not None and path.is_file() else None
 
 
-async def _local_avatar(author: Author | None, *, proxy: str | None) -> tuple[str, Path | None]:
+def _avatar_data(author: Author | None, size: int) -> tuple[str, str]:
     if author is None:
-        return "", None
-    path = author.avatar_path
-    if path is None and author.avatar_url is not None:
-        try:
-            path = await _download_with_headers(
-                author.avatar_url,
-                author.avatar_headers,
-                proxy=proxy,
-            )
-        except (httpx.HTTPError, DownloadException, OSError, ValueError):
-            return author.name, None
-    return author.name, path
-
-
-async def _avatar_data(author: Author | None, size: int, *, proxy: str | None) -> tuple[str, str]:
-    name, path = await _local_avatar(author, proxy=proxy)
+        return "", ""
+    path = _read_local_image(author.avatar_path)
     if path is None:
-        return name, ""
-    avatar = read_rgba(path)
-    return name, data_uri(circle(avatar, size))
+        return author.name, ""
+    try:
+        avatar = read_rgba(path)
+    except (OSError, ValueError):
+        return author.name, ""
+    return author.name, data_uri(circle(avatar, size))
 
 
-def _file_uri(path: Path, size: tuple[int, int]) -> str:
-    image = read_rgba(path)
-    image = fit_contain(image, size)
-    return data_uri(image)
-
-
-def _content_image(path: Path) -> TemplateImage:
-    image = fit_width(read_rgba(path), 1240)
+def _content_image(path: Path) -> TemplateImage | None:
+    try:
+        image = fit_width(read_rgba(path), 1240)
+    except (OSError, ValueError):
+        return None
     return TemplateImage(
         uri=data_uri(image),
         width=image.width,
@@ -147,32 +139,26 @@ def _content_image(path: Path) -> TemplateImage:
 
 
 def _logo_uri(path: Path | None) -> str:
-    if path is None or not path.is_file():
+    local = _read_local_image(path)
+    if local is None:
         return ""
-    return _file_uri(path, (64, 64))
+    try:
+        image = fit_contain(read_rgba(local), (64, 64))
+    except (OSError, ValueError):
+        return ""
+    return data_uri(image)
 
 
-async def _comment_template(comment: Comment, *, proxy: str | None) -> TemplateComment:
-    avatar_name, avatar_uri = await _avatar_data(
-        Author(
-            name=comment.author_name,
-            avatar_path=comment.avatar_path,
-            avatar_url=comment.avatar_url,
-        ),
+def _comment_template(comment: Comment) -> TemplateComment:
+    _, avatar_uri = _avatar_data(
+        Author(name=comment.author_name, avatar_path=comment.avatar_path),
         120,
-        proxy=proxy,
     )
-    del avatar_name
-    replies = []
+    replies: list[TemplateReply] = []
     for reply in comment.replies:
-        _, reply_uri = await _avatar_data(
-            Author(
-                name=reply.author_name,
-                avatar_path=reply.avatar_path,
-                avatar_url=reply.avatar_url,
-            ),
+        _, reply_uri = _avatar_data(
+            Author(name=reply.author_name, avatar_path=reply.avatar_path),
             90,
-            proxy=proxy,
         )
         replies.append(
             TemplateReply(
@@ -188,50 +174,29 @@ async def _comment_template(comment: Comment, *, proxy: str | None) -> TemplateC
         avatar_uri=avatar_uri,
         location=comment.location,
         timestamp=comment.timestamp,
-        like_icon_uri=_icon_dark("heart"),
+        like_icon_uri=_svg_uri("heart"),
         like_count=comment.like_count,
-        reply_icon_uri=_icon_dark("comment"),
+        reply_icon_uri=_svg_uri("comment"),
         reply_count=comment.reply_count,
         replies=tuple(replies),
     )
 
 
-async def _comment_templates(
-    comments: tuple[Comment, ...],
-    *,
-    proxy: str | None,
-) -> tuple[TemplateComment, ...]:
-    return tuple([await _comment_template(comment, proxy=proxy) for comment in comments])
-
-
 def _image_group(images: list[TemplateImage]) -> TemplateImageGroup:
     if len(images) == 1:
-        return TemplateImageGroup(
-            images=(images[0],),
-            columns=1,
-            layout="single",
-        )
+        return TemplateImageGroup(images=(images[0],), columns=1, layout="single")
     if len(images) == 2:
-        return TemplateImageGroup(
-            images=tuple(images),
-            columns=2,
-            layout="stacked",
-        )
-    columns = 3 if len(images) >= 3 else 2
+        return TemplateImageGroup(images=tuple(images), columns=2, layout="stacked")
     return TemplateImageGroup(
         images=tuple(images[:9]),
-        columns=columns,
+        columns=3,
         layout="grid",
         hidden_count=max(0, len(images) - 9),
     )
 
 
-async def _blocks(
-    card: PreviewCard,
-    *,
-    proxy: str | None,
-) -> tuple[TemplateText | TemplateImageGroup, ...]:
-    result: list[TemplateText | TemplateImageGroup] = []
+def _blocks(card: PreviewCard) -> tuple[TemplateBlock, ...]:
+    result: list[TemplateBlock] = []
     pending: list[TemplateImage] = []
 
     def flush() -> None:
@@ -242,69 +207,93 @@ async def _blocks(
     for block in card.blocks:
         if isinstance(block, TextBlock):
             flush()
-            result.append(TemplateText(block.text))
+            result.append(TemplateText(block.text, style=block.style))
             continue
-        path = block.path
-        if path is None and block.url is not None:
-            try:
-                path = await _download_with_headers(
-                    block.url,
-                    block.headers,
-                    proxy=proxy,
+        if isinstance(block, KeyValueBlock):
+            flush()
+            if block.entries:
+                result.append(
+                    TemplateKeyValue(
+                        entries=tuple(
+                            TemplateKeyValueItem(label=item.label, value=item.value, wide=item.wide)
+                            for item in block.entries
+                        ),
+                        title=block.title,
+                    )
                 )
-            except (httpx.HTTPError, DownloadException, OSError, ValueError):
+            continue
+        if isinstance(block, BadgeRowBlock):
+            flush()
+            if block.badges:
+                result.append(
+                    TemplateBadgeRow(
+                        badges=tuple(TemplateBadge(text=badge.text, tone=badge.tone) for badge in block.badges),
+                    )
+                )
+            continue
+        if isinstance(block, CodeBlock):
+            flush()
+            if block.code:
+                result.append(TemplateCode(code=block.code, language=block.language))
+            continue
+        if isinstance(block, QuoteBlock):
+            flush()
+            if block.text or block.label:
+                result.append(TemplateQuote(text=block.text, label=block.label, tone=block.tone))
+            continue
+        if isinstance(block, TableBlock):
+            flush()
+            if block.headers or block.rows:
+                result.append(
+                    TemplateTable(
+                        headers=block.headers,
+                        rows=block.rows,
+                        truncated_rows=block.truncated_rows,
+                    )
+                )
+            continue
+        if isinstance(block, ImageBlock):
+            local = _read_local_image(block.path)
+            if local is None:
                 continue
-        if path is None:
-            raise ValueError("图片块没有可用来源")
-        content_image = _content_image(path)
-        pending.append(
-            TemplateImage(
-                uri=content_image.uri,
-                width=content_image.width,
-                height=content_image.height,
-                caption=block.caption,
+            content_image = _content_image(local)
+            if content_image is None:
+                continue
+            pending.append(
+                TemplateImage(
+                    uri=content_image.uri,
+                    width=content_image.width,
+                    height=content_image.height,
+                    caption=block.caption,
+                )
             )
-        )
     flush()
     return tuple(result)
 
 
-async def _hero_data(card: PreviewCard, *, dark: bool, proxy: str | None) -> str:
-    path = card.cover_path
-    if path is None and card.cover_url is not None:
-        try:
-            path = await _download_with_headers(
-                card.cover_url,
-                card.cover_headers,
-                proxy=proxy,
-            )
-        except (httpx.HTTPError, DownloadException, OSError, ValueError):
-            return ""
-    if path is None:
+def _hero_data(card: PreviewCard, *, dark: bool) -> str:
+    local = _read_local_image(card.cover_path)
+    if local is None:
         return ""
-    source = read_rgba(path)
+    try:
+        source = read_rgba(local)
+    except (OSError, ValueError):
+        return ""
     if dark:
         hero = fit_width(source, VIDEO_WIDTH)
         return data_uri(fade_vertical(hero, top_ratio=0.12, bottom_ratio=0.28))
     cover = fit_width(source, 1240)
-    cover = fade_vertical(cover, top_ratio=0.09, bottom_ratio=0.2)
-    return data_uri(cover)
+    return data_uri(fade_vertical(cover, top_ratio=0.09, bottom_ratio=0.2))
 
 
-async def _ambient_data(card: PreviewCard, *, proxy: str | None) -> str:
-    path = card.cover_path
-    if path is None and card.cover_url is not None:
-        try:
-            path = await _download_with_headers(
-                card.cover_url,
-                card.cover_headers,
-                proxy=proxy,
-            )
-        except (httpx.HTTPError, DownloadException, OSError, ValueError):
-            return ""
-    if path is None:
+def _ambient_data(card: PreviewCard) -> str:
+    local = _read_local_image(card.cover_path)
+    if local is None:
         return ""
-    source = read_rgba(path)
+    try:
+        source = read_rgba(local)
+    except (OSError, ValueError):
+        return ""
     background = ambient_background(
         source,
         size=(VIDEO_WIDTH, 1600),
@@ -314,36 +303,28 @@ async def _ambient_data(card: PreviewCard, *, proxy: str | None) -> str:
     return data_uri(background)
 
 
-async def prepare_template_card(
+def _build_template_card(
     card: PreviewCard,
     *,
     dark: bool,
-    proxy: str | None = None,
-    metric_color: str = DEFAULT_METRIC_COLOR,
+    metric_color: str,
 ) -> TemplateCard:
-    """将平台预览卡片转换为默认皮肤的 Jinja 上下文。"""
-    author_name, avatar_uri = await _avatar_data(
-        card.author,
-        150 if dark else 160,
-        proxy=proxy,
-    )
+    author_name, avatar_uri = _avatar_data(card.author, 150 if dark else 160)
     if card.author is None:
         author_name = card.platform_display_name
     author_description = card.author.description if card.author is not None else None
     author_uid = card.author.uid if card.author is not None else None
-    metrics = tuple(_metric_template(metric, dark=dark, metric_color=metric_color) for metric in card.metrics)
+    metrics = tuple(_metric_icon(metric, metric_color=metric_color) for metric in card.metrics)
     author_metrics = (
-        tuple(_metric_template(metric, dark=dark, metric_color=metric_color) for metric in card.author.metrics)
+        tuple(_metric_icon(metric, metric_color=metric_color) for metric in card.author.metrics)
         if card.author is not None
         else ()
     )
     repost = (
-        await prepare_template_card(card.repost, dark=dark, proxy=proxy, metric_color=metric_color)
-        if card.repost is not None
-        else None
+        _build_template_card(card.repost, dark=dark, metric_color=metric_color) if card.repost is not None else None
     )
-    blocks = await _blocks(card, proxy=proxy)
-    hero_uri = await _hero_data(card, dark=dark, proxy=proxy)
+    blocks = _blocks(card)
+    hero_uri = _hero_data(card, dark=dark)
     has_content_images = any(isinstance(block, TemplateImageGroup) for block in blocks)
     common_meta = tuple(item for item in (card.timestamp, author_description) if item)
     profile_note = " · ".join(
@@ -362,11 +343,11 @@ async def prepare_template_card(
         timestamp=card.timestamp,
         source_url=card.source_url,
         hero_uri=hero_uri,
-        ambient_uri=await _ambient_data(card, proxy=proxy) if dark else "",
+        ambient_uri=_ambient_data(card) if dark else "",
         show_hero=bool(hero_uri) and not has_content_images,
         blocks=blocks,
         metrics=metrics,
-        comments=await _comment_templates(card.comments, proxy=proxy),
+        comments=tuple(_comment_template(comment) for comment in card.comments),
         extra_info=card.extra_info,
         repost=repost,
         common_meta=common_meta,
@@ -378,3 +359,14 @@ async def prepare_template_card(
         video_duration=card.video_duration,
         video_quality=card.video_quality,
     )
+
+
+@to_thread
+def prepare_template_card(
+    card: PreviewCard,
+    *,
+    dark: bool,
+    metric_color: str = DEFAULT_METRIC_COLOR,
+) -> TemplateCard:
+    """在工作线程中将预取完毕的 PreviewCard 转换为默认皮肤 Jinja 视图。"""
+    return _build_template_card(card, dark=dark, metric_color=metric_color)

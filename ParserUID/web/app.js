@@ -133,7 +133,13 @@
   let skinData = {
     current: "default",
     skins: [
-      { name: "default", display_name: "默认皮肤", version: "", source: "builtin" },
+      {
+        name: "default",
+        display_name: "默认皮肤",
+        version: "",
+        source: "builtin",
+        broken: false,
+      },
     ],
     editable: false,
     message: "正在读取皮肤设置...",
@@ -2128,28 +2134,46 @@
     refs.skinList.replaceChildren();
     const skins = data?.skins || [];
     for (const skin of skins) {
-      const item = createElement("button", "skin-item");
+      const isBroken = Boolean(skin.broken);
+      const item = createElement(
+        "button",
+        isBroken ? "skin-item is-broken" : "skin-item",
+      );
       item.type = "button";
       item.setAttribute("role", "radio");
       item.setAttribute(
         "aria-checked",
-        skin.name === data.current ? "true" : "false",
+        !isBroken && skin.name === data.current ? "true" : "false",
       );
+      if (isBroken) {
+        item.disabled = true;
+        item.setAttribute("aria-disabled", "true");
+      }
       item.dataset.name = skin.name;
       const copy = createElement("span", "skin-copy");
       const meta = createElement("span", "skin-meta");
       const source = skin.source === "thirdparty" ? "第三方" : "内置";
       meta.append(
         createElement("span", `skin-source skin-source--${skin.source}`, source),
-        createElement(
-          "span",
-          "",
-          skin.version ? `v${skin.version}` : "未声明版本",
-        ),
       );
+      if (isBroken) {
+        meta.append(
+          createElement("span", "skin-status skin-status--broken", "已损坏"),
+        );
+      } else {
+        meta.append(
+          createElement(
+            "span",
+            "",
+            skin.version ? `v${skin.version}` : "未声明版本",
+          ),
+        );
+      }
       copy.append(createElement("strong", "", skin.display_name), meta);
       item.append(copy, createElement("span", "radio-indicator"));
-      item.addEventListener("click", () => selectSkin(skin.name));
+      if (!isBroken) {
+        item.addEventListener("click", () => selectSkin(skin.name));
+      }
       refs.skinList.append(item);
     }
     refs.skinMessage.textContent = data?.message || "未发现可用皮肤包。";
@@ -2162,6 +2186,7 @@
       return;
     }
     const skin = skinData.skins.find((item) => item.name === name);
+    if (!skin || skin.broken) return;
     if (skin?.source === "thirdparty") {
       const confirmed = await showConfirmDialog({
         title: "启用第三方皮肤包？",

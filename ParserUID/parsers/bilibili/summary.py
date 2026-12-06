@@ -13,7 +13,7 @@ from .models import (
     BiliSummarySubtitle,
     BiliVideoSummaryResult,
 )
-from ...utils.exceptions import sanitize_error_text
+from ...core.exceptions import sanitize_error_text
 
 _VIDEO_PATH_RE = re.compile(
     r"/video/(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))(?![0-9A-Za-z])",

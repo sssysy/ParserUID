@@ -17,11 +17,11 @@ from .models import (
     decode_init_state,
     build_photo_metrics,
 )
-from ...config import card_image_limit
-from ...utils.models import Platform, MediaContent
+from ...core.config import MAX_CARD_IMAGE_BLOCKS
+from ...core.models import Platform, MediaContent
+from ...render.blocks import build_image_blocks
 from ...render.models import Comment, ImageBlock
-from ...utils.helpers import build_image_blocks
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 
 class KuaiShouParser(BaseParser):
@@ -97,7 +97,7 @@ class KuaiShouParser(BaseParser):
         """快手图文帖的图片按原顺序进入卡片，视频作品不重复渲染封面。"""
         if photo.video_urls:
             return ()
-        return build_image_blocks(photo.image_urls, limit=card_image_limit())
+        return build_image_blocks(photo.image_urls, limit=MAX_CARD_IMAGE_BLOCKS)
 
     @staticmethod
     def _matched_url(searched: re.Match[str]) -> str:

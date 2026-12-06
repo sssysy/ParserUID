@@ -15,7 +15,7 @@ from collections.abc import Mapping
 if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession
 
-from ...utils.exceptions import ParseException
+from ...core.exceptions import ParseException
 
 API_HOST: Final[str] = "api.xiaoheihe.cn"
 LINK_TREE_PATH: Final[str] = "/bbs/app/link/tree"

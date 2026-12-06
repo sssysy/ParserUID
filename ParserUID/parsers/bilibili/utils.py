@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ...utils.utils import format_num
 from ...render.models import Metric
+from ...core.text_utils import format_num
 
 XOR_CODE = 23442827791579
 MASK_CODE = 2251799813685247

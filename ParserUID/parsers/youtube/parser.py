@@ -19,9 +19,9 @@ from .media import (
 )
 from .cookie import YouTubeCookieFile
 from .models import VideoData, decode_video
-from ...utils.models import Platform, MediaContent
+from ...core.models import Platform, MediaContent
 from ...render.models import Author
-from ...utils.exceptions import ParseException, RegionRestrictedException
+from ...core.exceptions import ParseException, RegionRestrictedException
 
 _REGION_RESTRICTED_MARKERS: Final = (
     "not available in your country",

@@ -7,9 +7,8 @@ from typing import Literal, TypeAlias
 from pathlib import Path
 from dataclasses import field, dataclass
 
-from gsuid_core.data_store import get_res_path
-
-from ..utils.exceptions import ParserConfigException
+from ..core.paths import PARSER_CONFIG_DIR
+from ..core.exceptions import ParserConfigException
 
 ParserFieldType: TypeAlias = Literal["bool", "int", "float", "string", "text", "select", "list"]
 ParserFieldValue: TypeAlias = bool | int | float | str | list[str]
@@ -172,7 +171,7 @@ def _validate_field_value(
 
 @dataclass
 class ParserItemConfig:
-    """运行时单个解析器的配置容器，提供类型安全的字段访问与 self.mycfg 属性访问。"""
+    """运行时单个解析器的配置容器，提供类型安全的字段访问。"""
 
     name: str
     enabled: bool
@@ -232,7 +231,7 @@ class ParserItemConfig:
 
 def get_user_config_path(name: str) -> Path:
     """返回解析器用户配置文件的存储路径。"""
-    return get_res_path("ParserUID") / "parser_config" / f"{name}.json"
+    return PARSER_CONFIG_DIR / f"{name}.json"
 
 
 def normalize_group_ids(raw: object) -> list[str]:

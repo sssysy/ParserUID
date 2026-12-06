@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 from pathlib import Path
-from collections.abc import Sequence
 
 import httpx
 import msgspec
@@ -18,10 +17,9 @@ from .models import (
     BodianInfoResponse,
     BodianAudioResponse,
 )
-from ...sender import ContentItem
-from ...utils.models import Platform
-from ...utils.exceptions import ParseException
-from ...utils.music_card import MusicCardInfo
+from ...core.models import Platform, MusicCardInfo
+from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan
 
 SHARE_API = "https://parse-api.sokoko.org/api/kuwo/song"
 BODIAN_INFO_API = "https://bd-api.kuwo.cn/api/service/music/info"
@@ -42,7 +40,7 @@ class KuwoParser(BaseParser):
         "kuwo.cn",
         r"https?://(?:www\.|m\.)?kuwo\.cn/.*play_detail/(?P<rid>\d+)",
     )
-    async def _parse_share(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_share(self, searched: re.Match[str]) -> DeliveryPlan:
         rid = searched.group("rid")
         client = await self.get_client()
         try:
@@ -82,18 +80,18 @@ class KuwoParser(BaseParser):
         audio = self.create_audio_content(
             loader=load_audio,
             duration=duration,
-            music_card=MusicCardInfo(
-                audio_url=audio_url,
-                source_url=f"https://www.kuwo.cn/play_detail/{rid}",
-                title=title,
-                artist=artist,
-                cover_url=cover_url or "",
-            ),
+        )
+        music_card = MusicCardInfo(
+            audio_url=audio_url,
+            source_url=f"https://www.kuwo.cn/play_detail/{rid}",
+            title=title,
+            artist=artist,
+            cover_url=cover_url or "",
         )
         author = self.create_author(artist, avatar_url)
         extra_info = _track_info(duration, album, quality)
 
-        await self.send_info(
+        card = self.build_card(
             title=title,
             card_type="common",
             author=author,
@@ -101,18 +99,17 @@ class KuwoParser(BaseParser):
             cover_url=cover_url,
             extra_info=extra_info,
         )
-
-        items: list[ContentItem] = [audio]
-        if lyric:
-            items.append(self.create_lyric_content(lyric))
-        return self.result(items)
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(audio, music_card=music_card, lyric=lyric),
+        )
 
     @handle(
         "h5app.kuwo.cn",
         r"https?://h5app\.kuwo\.cn/m/bodian/play(?:Music)?\.html\?"
         r"(?:[^\s]*&)?(?P<kind>musicId|mvId)=(?P<item_id>\d+)",
     )
-    async def _parse_bodian(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_bodian(self, searched: re.Match[str]) -> DeliveryPlan:
         item_id = searched.group("item_id")
         is_mv = searched.group("kind") == "mvId"
         client = await self.get_client()
@@ -164,7 +161,7 @@ class KuwoParser(BaseParser):
             cover_url = mv.coverUrl if mv.coverUrl else cover_url
             mv_duration = max(0.0, float(mv.duration)) or duration
 
-            await self.send_info(
+            card = self.build_card(
                 title=title,
                 card_type="video",
                 author=self.create_author(artist),
@@ -179,7 +176,7 @@ class KuwoParser(BaseParser):
                 headers=BODIAN_HEADERS,
                 proxy=self.proxy,
             )
-            return self.result([video])
+            return self.plan(card=card, items=[video])
 
         try:
             audio_resp = await client.get(
@@ -214,15 +211,15 @@ class KuwoParser(BaseParser):
         audio = self.create_audio_content(
             loader=load_audio,
             duration=duration,
-            music_card=MusicCardInfo(
-                audio_url=audio_url,
-                source_url=searched.group(0),
-                title=title,
-                artist=artist,
-                cover_url=cover_url or "",
-            ),
         )
-        await self.send_info(
+        music_card = MusicCardInfo(
+            audio_url=audio_url,
+            source_url=searched.group(0),
+            title=title,
+            artist=artist,
+            cover_url=cover_url or "",
+        )
+        card = self.build_card(
             title=title,
             card_type="common",
             author=self.create_author(artist),
@@ -230,7 +227,10 @@ class KuwoParser(BaseParser):
             cover_url=cover_url,
             extra_info=info_text,
         )
-        return self.result([audio])
+        return self.plan(
+            card=card,
+            items=self.build_music_entries(audio, music_card=music_card),
+        )
 
 
 def _track_info(duration: float, album: str, quality: str = "") -> str:

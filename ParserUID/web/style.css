@@ -1900,6 +1900,33 @@ svg {
   color: var(--md-sys-color-on-primary-container);
 }
 
+.skin-status {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.skin-status--broken {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.skin-item.is-broken {
+  opacity: 0.72;
+}
+
+.skin-item.is-broken:hover {
+  background: transparent;
+}
+
+.skin-item.is-broken:active {
+  transform: none;
+}
+
+.skin-item.is-broken .radio-indicator {
+  opacity: 0.35;
+}
+
 .radio-indicator {
   position: relative;
   width: 20px;
