@@ -350,6 +350,7 @@ async def execute_delivery_plan(
             pending_notices.clear()
             pending_count = 0
             should_merge = caps.forward_threshold > 0 and count >= caps.forward_threshold
+            used_text_fallback = False
             if should_merge:
                 if caps.supports_node:
                     logger.info(f"[Parser·发送] 使用合并转发 | stage={stage.name} | count={count}")
@@ -358,22 +359,35 @@ async def execute_delivery_plan(
                     logger.warning(f"[Parser·发送] 合并转发不可用，发送文字摘要 | stage={stage.name} | count={count}")
                     fallback = build_text_fallback(summary, count)
                     ok = await _send_raw(bot, MessageSegment.text(fallback))
+                    used_text_fallback = True
             else:
                 ok = await _send_raw(bot, snapshot)
             if ok:
                 any_sent = True
-                delivered_tags.update(tags_snapshot)
-                await send_notices(notices_snapshot)
+                if not used_text_fallback:
+                    delivered_tags.update(tags_snapshot)
+                    await send_notices(notices_snapshot)
+
+        async def should_skip_now(required: frozenset[str]) -> bool:
+            if not required:
+                return False
+            if _should_skip(required, delivered_tags):
+                return True
+            if _should_skip(required, pending_tags):
+                await flush_pending()
+                return _should_skip(required, delivered_tags)
+            return False
 
         async def deliver_single(
             item: SingleDeliveryItem,
             *,
             extra_tags: tuple[str, ...] = (),
+            fallback_extra_tags: tuple[str, ...] = (),
             suppress_failures: bool = False,
         ) -> tuple[bool, tuple[str, ...]]:
             """尝试执行单个投递项，返回 (是否已投递或已入队, 产生的失败提示)。"""
             nonlocal any_sent, pending_count
-            if _should_skip(item.skip_if_delivered, delivered_tags):
+            if await should_skip_now(item.skip_if_delivered):
                 return False, ()
 
             if isinstance(item, NativeMusicCardItem):
@@ -401,7 +415,7 @@ async def execute_delivery_plan(
                 )
                 if segment is None:
                     return False, ()
-                tags_to_add = (*item.tags, *extra_tags) if rendered_as_image else extra_tags
+                tags_to_add = (*item.tags, *extra_tags) if rendered_as_image else fallback_extra_tags
                 if item.merge_policy == "never":
                     await flush_pending()
                     if await _send_raw(bot, segment):
@@ -411,14 +425,14 @@ async def execute_delivery_plan(
                     return False, ()
                 if item.merge_policy == "always":
                     await flush_pending()
-                    payload: Message | list[Message] = (
-                        [MessageSegment.node([segment])]
-                        if caps.supports_node
-                        else MessageSegment.text(build_text_fallback(summary, 1))
-                    )
-                    if await _send_raw(bot, payload):
+                    if caps.supports_node:
+                        if await _send_raw(bot, [MessageSegment.node([segment])]):
+                            any_sent = True
+                            delivered_tags.update(tags_to_add)
+                            return True, ()
+                        return False, ()
+                    if await _send_raw(bot, MessageSegment.text(build_text_fallback(summary, 1))):
                         any_sent = True
-                        delivered_tags.update(tags_to_add)
                         return True, ()
                     return False, ()
                 pending_segments.append(segment)
@@ -445,16 +459,16 @@ async def execute_delivery_plan(
 
             if item.merge_policy == "always":
                 await flush_pending()
-                payload_always: Message | list[Message] = (
-                    [MessageSegment.node(list(built.segments))]
-                    if caps.supports_node
-                    else MessageSegment.text(build_text_fallback(summary, 1))
-                )
-                if await _send_raw(bot, payload_always):
+                if caps.supports_node:
+                    if await _send_raw(bot, [MessageSegment.node(list(built.segments))]):
+                        any_sent = True
+                        delivered_tags.update(item.tags)
+                        delivered_tags.update(extra_tags)
+                        await send_notices(built.notices)
+                        return True, built.failures
+                    return False, built.failures
+                if await _send_raw(bot, MessageSegment.text(build_text_fallback(summary, 1))):
                     any_sent = True
-                    delivered_tags.update(item.tags)
-                    delivered_tags.update(extra_tags)
-                    await send_notices(built.notices)
                     return True, built.failures
                 return False, built.failures
 
@@ -466,7 +480,7 @@ async def execute_delivery_plan(
             return True, built.failures
 
         for entry in stage.entries:
-            if _should_skip(entry.skip_if_delivered, delivered_tags):
+            if await should_skip_now(entry.skip_if_delivered):
                 continue
             if isinstance(entry, AlternativeGroup):
                 group_succeeded = False
@@ -476,6 +490,7 @@ async def execute_delivery_plan(
                     ok, cand_failures = await deliver_single(
                         candidate,
                         extra_tags=extra,
+                        fallback_extra_tags=(entry.group_id,),
                         suppress_failures=entry.stop_on_success,
                     )
                     if cand_failures:

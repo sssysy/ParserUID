@@ -73,7 +73,7 @@ RESERVED_OWNERS = frozenset(
     }
 )
 GITHUB_URL_PATTERN = (
-    r"https?://(?:www\.)?github\.com/"
+    r"^https?://(?:www\.)?github\.com/"
     r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)"
     r"(?:"
     r"/(?P<kind>issues|pull)/(?P<number>\d+)"

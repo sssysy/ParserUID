@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import uuid
 from pathlib import Path
 from collections.abc import Iterable, Iterator, Sequence
 
@@ -11,26 +13,33 @@ from ..core.exceptions import ParseException
 
 
 def write_pdf_pages(images: Iterable[Image.Image], output_path: Path) -> Path:
-    """逐页写入 PDF，并在每页完成后释放图像内存。"""
+    """逐页写入临时 PDF 并在全部完成后原子替换目标文件，避免中途失败留下残缺产物。"""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
     page_index = 0
-    for image in images:
-        try:
-            rgb = image if image.mode == "RGB" else image.convert("RGB")
+    try:
+        for image in images:
             try:
-                rgb.save(
-                    output_path,
-                    "PDF",
-                    save_all=True,
-                    append=page_index > 0,
-                )
+                rgb = image if image.mode == "RGB" else image.convert("RGB")
+                try:
+                    rgb.save(
+                        temp_path,
+                        "PDF",
+                        save_all=True,
+                        append=page_index > 0,
+                    )
+                finally:
+                    if rgb is not image:
+                        rgb.close()
             finally:
-                if rgb is not image:
-                    rgb.close()
-        finally:
-            image.close()
-        page_index += 1
-    if page_index == 0:
-        raise ParseException("图片列表为空")
+                image.close()
+            page_index += 1
+        if page_index == 0:
+            raise ParseException("图片列表为空")
+        os.replace(temp_path, output_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
     return output_path
 
 

@@ -467,12 +467,24 @@ def _actor_info(actor: GitHubActor | None, collector: _AssetCollector) -> tuple[
     return name, avatar_key
 
 
+def _is_supported_issue_node(node: GitHubTimelineNode) -> bool:
+    if node.typename in ("IssueComment", "ClosedEvent", "ReopenedEvent"):
+        return True
+    if node.typename == "ReferencedEvent":
+        return node.commit is not None
+    if node.typename == "CrossReferencedEvent":
+        return node.source is not None
+    return False
+
+
 def _issue_node_to_entry(
     node: GitHubTimelineNode,
     *,
     base_url: str,
     collector: _AssetCollector,
 ) -> GitHubTimelineItem | None:
+    if not _is_supported_issue_node(node):
+        return None
     timestamp = _format_iso_date(node.createdAt)
     if node.typename == "IssueComment":
         author_name, avatar_key = _actor_info(node.author, collector)
@@ -586,7 +598,9 @@ def _try_parse_react_issue(
 
     collector = _AssetCollector()
     timeline: list[GitHubTimelineItem] = []
+    total_count = 0
     if include_timeline:
+        cap = max(1, max_timeline_items)
         op_name, op_avatar_key = _actor_info(issue.author, collector)
         op_blocks, op_image_keys, op_trunc = _html_to_blocks_and_images(
             issue.bodyHTML,
@@ -612,20 +626,23 @@ def _try_parse_react_issue(
                 truncated=op_trunc,
             )
         )
+        total_count = 1
 
         edges = issue.timelineItems.edges or issue.backTimelineItems.edges
-        cap = max(1, max_timeline_items)
         for edge in edges:
             if edge.node is None:
                 continue
-            entry = _issue_node_to_entry(edge.node, base_url=source_url, collector=collector)
-            if entry is not None:
-                timeline.append(entry)
+            if len(timeline) < cap:
+                entry = _issue_node_to_entry(edge.node, base_url=source_url, collector=collector)
+                if entry is not None:
+                    timeline.append(entry)
+                    total_count += 1
+            elif _is_supported_issue_node(edge.node):
+                total_count += 1
     else:
         cap = 0
 
-    clipped = timeline[:cap] if cap > 0 else []
-    meta_items = (f"{owner}/{repo}", f"{len(timeline)} 条动态") if include_timeline else (f"{owner}/{repo}",)
+    meta_items = (f"{owner}/{repo}", f"{total_count} 条动态") if include_timeline else (f"{owner}/{repo}",)
     view = GitHubCardView(
         og_key="og",
         section_title=f"Issue #{number}",
@@ -633,7 +650,7 @@ def _try_parse_react_issue(
         state_tone=state_tone,
         meta_items=meta_items,
         labels=tuple(labels[:6]),
-        timeline=tuple(clipped),
+        timeline=tuple(timeline),
     )
     return GitHubCardPayload(
         title=issue.title or _extract_meta_title(soup, f"Issue #{number}"),
@@ -643,7 +660,7 @@ def _try_parse_react_issue(
         view=view,
         assets=collector.assets(),
         view_name="thread",
-        fade_bottom=bool(cap > 0 and len(timeline) > cap),
+        fade_bottom=bool(cap > 0 and total_count > cap),
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
     )
@@ -667,13 +684,10 @@ def _extract_commit_title(body: Tag, sha: str) -> str:
     return raw
 
 
-def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitHubTimelineEvent | None:
+def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector | None) -> GitHubTimelineEvent | None:
     body = item.select_one(".TimelineItem-body")
     if not isinstance(body, Tag):
         return None
-    avatar_el = item.select_one("img.avatar, img.avatar-user")
-    avatar_raw = _attr_str(avatar_el, "src") if isinstance(avatar_el, Tag) else ""
-    avatar_key = collector.register_avatar(avatar_raw)
     author_el = body.select_one(".author")
     time_el = body.select_one("relative-time")
     timestamp = _format_iso_date(_attr_str(time_el, "datetime")) if isinstance(time_el, Tag) else ""
@@ -682,11 +696,18 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
     if not raw_text:
         return None
 
+    def register_avatar() -> str:
+        if collector is None:
+            return ""
+        avatar_el = item.select_one("img.avatar, img.avatar-user")
+        avatar_raw = _attr_str(avatar_el, "src") if isinstance(avatar_el, Tag) else ""
+        return collector.register_avatar(avatar_raw)
+
     actor = author_el.get_text(strip=True) if isinstance(author_el, Tag) else ""
     if "approved these changes" in raw_text:
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text="approved these changes",
             timestamp=timestamp,
             tone="approved",
@@ -694,7 +715,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
     if "requested changes" in raw_text:
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text="requested changes",
             timestamp=timestamp,
             tone="changes",
@@ -702,7 +723,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
     if re.search(r"\breviewed\b", raw_text) and "View reviewed changes" in raw_text:
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text="reviewed",
             timestamp=timestamp,
             tone="neutral",
@@ -725,7 +746,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
         )
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text=action,
             timestamp=timestamp,
             tone="merged",
@@ -734,7 +755,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
     if "added a commit that referenced" in raw_text:
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text="added a commit that referenced this pull request",
             timestamp=timestamp,
             tone="commit",
@@ -751,7 +772,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
             action = "updated review status"
         return GitHubTimelineEvent(
             actor_name=actor,
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text=action,
             timestamp=timestamp,
             tone="open" if "ready" in action else "neutral",
@@ -760,7 +781,7 @@ def _parse_classic_timeline_event(item: Tag, collector: _AssetCollector) -> GitH
     if sha:
         return GitHubTimelineEvent(
             actor_name="",
-            avatar_key=avatar_key,
+            avatar_key=register_avatar(),
             action_text="committed",
             timestamp=timestamp,
             tone="commit",
@@ -840,12 +861,17 @@ def parse_thread_html(
 
     collector = _AssetCollector()
     timeline: list[GitHubTimelineItem] = []
+    total_count = 0
     if include_timeline:
         first_comment = True
         cap = max(1, max_timeline_items)
         for item in soup.select(".TimelineItem"):
             comment_box = item.select_one(".timeline-comment")
             if isinstance(comment_box, Tag):
+                total_count += 1
+                if len(timeline) >= cap:
+                    first_comment = False
+                    continue
                 author_el = comment_box.select_one(".author")
                 time_el = comment_box.select_one("relative-time")
                 body_el = comment_box.select_one(".comment-body")
@@ -892,15 +918,17 @@ def parse_thread_html(
                 first_comment = False
                 continue
 
-            event = _parse_classic_timeline_event(item, collector)
+            event_collector = collector if len(timeline) < cap else None
+            event = _parse_classic_timeline_event(item, event_collector)
             if event is not None:
-                timeline.append(event)
+                total_count += 1
+                if len(timeline) < cap:
+                    timeline.append(event)
     else:
         cap = 0
 
-    clipped = timeline[:cap] if cap > 0 else []
     prefix = "Pull Request" if kind == "pull" else "Issue"
-    meta_items = (f"{owner}/{repo}", f"{len(timeline)} 条动态") if include_timeline else (f"{owner}/{repo}",)
+    meta_items = (f"{owner}/{repo}", f"{total_count} 条动态") if include_timeline else (f"{owner}/{repo}",)
     view = GitHubCardView(
         og_key="og",
         section_title=f"{prefix} #{number}",
@@ -910,7 +938,7 @@ def parse_thread_html(
         branch_base=branch_base,
         branch_head=branch_head,
         labels=_extract_pr_labels(soup),
-        timeline=tuple(clipped),
+        timeline=tuple(timeline),
     )
     return GitHubCardPayload(
         title=_extract_meta_title(soup, f"{prefix} #{number}"),
@@ -920,7 +948,7 @@ def parse_thread_html(
         view=view,
         assets=collector.assets(),
         view_name="thread",
-        fade_bottom=bool(cap > 0 and len(timeline) > cap),
+        fade_bottom=bool(cap > 0 and total_count > cap),
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
     )
