@@ -27,6 +27,8 @@ class TikTokFormat(Struct):
     format_id: str = ""
     protocol: str = ""
     preference: int | None = None
+    cookies: str = ""
+    http_headers: dict[str, str] = field(default_factory=dict)
 
 
 class TikTokInfo(Struct):
@@ -65,9 +67,9 @@ class TikTokPageAuthor(Struct):
     id: str = ""
     unique_id: str = field(name="uniqueId", default="")
     nickname: str = ""
-    avatar_larger: TikTokPageUrlList = field(name="avatarLarger", default_factory=TikTokPageUrlList)
-    avatar_medium: TikTokPageUrlList = field(name="avatarMedium", default_factory=TikTokPageUrlList)
-    avatar_thumb: TikTokPageUrlList = field(name="avatarThumb", default_factory=TikTokPageUrlList)
+    avatar_larger: str | TikTokPageUrlList = field(name="avatarLarger", default="")
+    avatar_medium: str | TikTokPageUrlList = field(name="avatarMedium", default="")
+    avatar_thumb: str | TikTokPageUrlList = field(name="avatarThumb", default="")
 
 
 class TikTokPageStatistics(Struct):
@@ -104,11 +106,11 @@ class TikTokPageBitrate(Struct):
 
 class TikTokPageVideo(Struct):
     duration: int | str = 0
-    play_addr: TikTokPageUrlList = field(name="playAddr", default_factory=TikTokPageUrlList)
-    download_addr: TikTokPageUrlList = field(name="downloadAddr", default_factory=TikTokPageUrlList)
-    cover: TikTokPageUrlList = field(default_factory=TikTokPageUrlList)
-    origin_cover: TikTokPageUrlList = field(name="originCover", default_factory=TikTokPageUrlList)
-    dynamic_cover: TikTokPageUrlList = field(name="dynamicCover", default_factory=TikTokPageUrlList)
+    play_addr: str | TikTokPageUrlList = field(name="playAddr", default="")
+    download_addr: str | TikTokPageUrlList = field(name="downloadAddr", default="")
+    cover: str | TikTokPageUrlList = ""
+    origin_cover: str | TikTokPageUrlList = field(name="originCover", default="")
+    dynamic_cover: str | TikTokPageUrlList = field(name="dynamicCover", default="")
     bitrate_info: list[TikTokPageBitrate] = field(name="bitrateInfo", default_factory=list)
 
 
@@ -118,8 +120,26 @@ class TikTokPageItem(Struct):
     create_time: int | str = field(name="createTime", default=0)
     author: TikTokPageAuthor = field(default_factory=TikTokPageAuthor)
     statistics: TikTokPageStatistics = field(default_factory=TikTokPageStatistics)
+    stats: TikTokPageStatistics | None = None
+    stats_v2: TikTokPageStatistics | None = field(name="statsV2", default=None)
     video: TikTokPageVideo | None = None
     image_post: TikTokImagePost | None = field(name="imagePost", default=None)
+
+    @property
+    def resolved_stats(self) -> TikTokPageStatistics:
+        for candidate in (self.stats, self.stats_v2, self.statistics):
+            if candidate is not None and any(
+                parse_int(v) > 0
+                for v in (
+                    candidate.play_count,
+                    candidate.digg_count,
+                    candidate.comment_count,
+                    candidate.share_count,
+                    candidate.collect_count,
+                )
+            ):
+                return candidate
+        return self.stats or self.stats_v2 or self.statistics
 
 
 class TikTokPageItemInfo(Struct):
@@ -136,6 +156,11 @@ class TikTokPageWebapp(Struct):
 
 class TikTokDefaultScope(Struct):
     webapp: TikTokPageWebapp = field(default_factory=TikTokPageWebapp)
+    webapp_video_detail: TikTokPageVideoDetail | None = field(name="webapp.video-detail", default=None)
+
+    @property
+    def video_detail(self) -> TikTokPageVideoDetail | None:
+        return self.webapp_video_detail or self.webapp.video_detail
 
 
 class TikTokUniversalData(Struct):
@@ -236,6 +261,48 @@ def select_audio(formats: list[TikTokFormat]) -> TikTokFormat | None:
     if not candidates:
         return None
     return max(candidates, key=lambda item: (item.tbr or 0, item.filesize or 0))
+
+
+def extract_url_candidates(value: str | TikTokPageUrlList) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    return list(value.url_list)
+
+
+_COOKIE_ATTRS = frozenset(
+    {
+        "comment",
+        "domain",
+        "expires",
+        "httponly",
+        "max-age",
+        "partitioned",
+        "path",
+        "priority",
+        "samesite",
+        "secure",
+        "version",
+    }
+)
+
+
+def parse_cookie_header(raw: str) -> str:
+    """将 yt-dlp Set-Cookie 风格字符串转换为请求头 Cookie 键值对。"""
+    text = raw.strip()
+    if not text:
+        return ""
+    pairs: dict[str, str] = {}
+    for segment in text.split(";"):
+        part = segment.strip()
+        if not part or "=" not in part:
+            continue
+        name, _, value = part.partition("=")
+        key = name.strip()
+        val = value.strip()
+        if not key or not val or key.lower() in _COOKIE_ATTRS:
+            continue
+        pairs[key] = val
+    return "; ".join(f"{key}={val}" for key, val in pairs.items())
 
 
 def parse_int(value: int | str | None) -> int:

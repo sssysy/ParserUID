@@ -27,12 +27,15 @@ from .models import (
     best_thumbnail,
     video_candidates,
     trusted_media_url,
+    parse_cookie_header,
+    extract_url_candidates,
 )
 from ...core.config import MAX_CARD_IMAGE_BLOCKS
 from ...core.models import Platform, ContentItem
 from ...render.blocks import build_image_blocks
 from ...render.models import Metric, ImageBlock
 from ...core.exceptions import ParseException
+from ...core.text_utils import format_num
 
 TIKTOK_HEADERS = {
     "Origin": "https://www.tiktok.com",
@@ -158,8 +161,7 @@ class TikTokParser(BaseParser):
             data = msgspec.json.decode(matched.group(1), type=TikTokUniversalData)
         except (msgspec.DecodeError, msgspec.ValidationError):
             return None
-        webapp = data.default_scope.webapp
-        detail = webapp.video_detail
+        detail = data.default_scope.video_detail
         item_info = detail.item_info if detail is not None else None
         item = item_info.item_struct if item_info is not None else None
         if item is None:
@@ -187,7 +189,7 @@ class TikTokParser(BaseParser):
         if video is not None:
             for cover in (video.cover, video.origin_cover, video.dynamic_cover):
                 cover_url = next(
-                    (value for value in cover.url_list if trusted_media_url(value)),
+                    (value for value in extract_url_candidates(cover) if trusted_media_url(value)),
                     "",
                 )
                 if cover_url:
@@ -200,12 +202,12 @@ class TikTokParser(BaseParser):
                     item.author.avatar_medium,
                     item.author.avatar_thumb,
                 )
-                for value in collection.url_list
+                for value in extract_url_candidates(collection)
                 if trusted_media_url(value)
             ),
             "",
         )
-        stats = item.statistics
+        stats = item.resolved_stats
         author_uid = item.author.unique_id or item.author.id
         return TikTokInfo(
             id=item.id,
@@ -223,11 +225,11 @@ class TikTokParser(BaseParser):
             thumbnails=covers,
             images=images,
             formats=[],
-            view_count=parse_int(stats.play_count),
-            like_count=parse_int(stats.digg_count),
-            comment_count=parse_int(stats.comment_count),
-            repost_count=parse_int(stats.share_count),
-            save_count=parse_int(stats.collect_count),
+            view_count=parse_int(stats.play_count) or None,
+            like_count=parse_int(stats.digg_count) or None,
+            comment_count=parse_int(stats.comment_count) or None,
+            repost_count=parse_int(stats.share_count) or None,
+            save_count=parse_int(stats.collect_count) or None,
         )
 
     @staticmethod
@@ -271,11 +273,11 @@ class TikTokParser(BaseParser):
             thumbnails=extra.thumbnails or base.thumbnails,
             images=extra.images or base.images,
             formats=base.formats,
-            view_count=extra.view_count if extra.view_count is not None else base.view_count,
-            like_count=extra.like_count if extra.like_count is not None else base.like_count,
-            comment_count=(extra.comment_count if extra.comment_count is not None else base.comment_count),
-            repost_count=(extra.repost_count if extra.repost_count is not None else base.repost_count),
-            save_count=extra.save_count if extra.save_count is not None else base.save_count,
+            view_count=extra.view_count if extra.view_count else base.view_count,
+            like_count=extra.like_count if extra.like_count else base.like_count,
+            comment_count=extra.comment_count if extra.comment_count else base.comment_count,
+            repost_count=extra.repost_count if extra.repost_count else base.repost_count,
+            save_count=extra.save_count if extra.save_count else base.save_count,
         )
 
     async def _download_video(
@@ -283,11 +285,23 @@ class TikTokParser(BaseParser):
         url: str,
         *,
         fallback_urls: Sequence[str] = (),
+        webpage_url: str | None = None,
+        format_headers: dict[str, str] | None = None,
+        format_cookies: str = "",
     ) -> Path:
         headers = dict(TIKTOK_HEADERS)
-        cookie = self.get_config_value("cookie").strip()
-        if cookie:
-            headers["Cookie"] = cookie
+        if format_headers:
+            headers.update(format_headers)
+        cookie_parts = [
+            part
+            for part in (
+                parse_cookie_header(format_cookies),
+                self.get_config_value("cookie").strip(),
+            )
+            if part
+        ]
+        if cookie_parts:
+            headers["Cookie"] = "; ".join(cookie_parts)
         for candidate_url in (url, *fallback_urls):
             try:
                 return await self.downloader.download_video(
@@ -298,13 +312,18 @@ class TikTokParser(BaseParser):
             except (ParseException, OSError, ValueError, RuntimeError):
                 continue
         cookiefile = await self._write_cookie_file()
+        ytdlp_target = webpage_url or url
+        ytdlp_headers = dict(TIKTOK_HEADERS)
+        user_cookie = self.get_config_value("cookie").strip()
+        if user_cookie:
+            ytdlp_headers["Cookie"] = user_cookie
         try:
             return await self.downloader.download_with_ytdlp(
-                url,
+                ytdlp_target,
                 proxy=self.proxy,
                 cookiefile=cookiefile,
                 custom_opts={
-                    "http_headers": headers,
+                    "http_headers": ytdlp_headers,
                     "format": self._format_selector(self.get_config_value("video_quality", "auto")),
                 },
             )
@@ -345,11 +364,16 @@ class TikTokParser(BaseParser):
             primary_video = video_options[0]
             primary_video_url = primary_video.url
             fallback_urls = [item.url for item in video_options[1:]]
+            primary_headers = dict(primary_video.http_headers)
+            primary_cookies = primary_video.cookies
             video_content = self.create_video_content(
                 None,
                 lambda: self._download_video(
                     primary_video_url,
                     fallback_urls=fallback_urls,
+                    webpage_url=public_url,
+                    format_headers=primary_headers,
+                    format_cookies=primary_cookies,
                 ),
                 duration=info.duration,
                 headers=TIKTOK_HEADERS,
@@ -392,10 +416,10 @@ class TikTokParser(BaseParser):
         metrics = tuple(
             item
             for item in (
-                Metric(label="播放", value=str(info.view_count)) if info.view_count else None,
-                Metric(label="点赞", value=str(info.like_count)) if info.like_count else None,
-                Metric(label="评论", value=str(info.comment_count)) if info.comment_count else None,
-                Metric(label="分享", value=str(info.repost_count)) if info.repost_count else None,
+                Metric(label="播放", value=format_num(info.view_count)) if info.view_count else None,
+                Metric(label="点赞", value=format_num(info.like_count)) if info.like_count else None,
+                Metric(label="评论", value=format_num(info.comment_count)) if info.comment_count else None,
+                Metric(label="分享", value=format_num(info.repost_count)) if info.repost_count else None,
             )
             if item is not None
         )

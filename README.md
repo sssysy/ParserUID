@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.python.org/" target="_blank"><img src="https://img.shields.io/badge/Python-3.12+-blue" alt="Python 3.12+"></a>
-  <a href="https://github.com/Genshin-bots/gsuid_core" target="_blank"><img src="https://img.shields.io/badge/gsuid_core-0.11.2+-orange" alt="gsuid_core 0.11.2+"></a>
+  <a href="https://github.com/Genshin-bots/gsuid_core" target="_blank"><img src="https://img.shields.io/badge/gsuid_core-0.12.2+-orange" alt="gsuid_core 0.11.2+"></a>
 </p>
 
 <div align="center">
@@ -83,6 +83,7 @@
 > **[注意]** 插件渲染依赖 **[pytakumi](https://github.com/KimigaiiWuyi/pytakumi)**，部分特效支持不稳定。因此请确保您写的 html 模板可以被 pytakumi 渲染！
 >
 > **❤ 欢迎 PR 你的皮肤包到本项目中！❤**
+
 ## 丨其他
 
 - 本项目仅供学习使用，请勿用于商业用途
@@ -117,5 +118,4 @@
 | [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) | 酷狗音乐解析 |
 | [astrbot_plugin_parser](https://github.com/Zhalslar/astrbot_plugin_parser) | 移植插件上游项目 |
 | [nonebot-plugin-parser-lite](https://github.com/sokoko-org/nonebot-plugin-parser-lite) | 大部分接口参考 |
-| [astrbot_plugin_parser_plus](https://github.com/sssysy/astrbot_plugin_parser_plus) | 该项目移植自本人此 Astrbot 插件 |
 | [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) | 网易云解析 |
