@@ -34,7 +34,7 @@
     {% endfor %}
 {%- endmacro %}
 
-{% macro render_comment(comment) -%}
+{% macro render_comment(comment, icon_color="") -%}
     <article class="comment">
         {{ render_avatar(comment.avatar_uri, "comment-avatar") }}
         <div class="comment-main">
@@ -45,10 +45,10 @@
                     {% if comment.timestamp %}<span>{{ comment.timestamp }}</span>{% endif %}
                     {% if comment.location %}<span>{{ comment.location }}</span>{% endif %}
                     {% if comment.like_count %}
-                        <span>{{ render_metric_icon(comment.like_icon_uri) }}{{ comment.like_count }}</span>
+                        <span>{{ render_metric_icon(comment.like_icon_uri, icon_color) }}{{ comment.like_count }}</span>
                     {% endif %}
                     {% if comment.reply_count %}
-                        <span>{{ render_metric_icon(comment.reply_icon_uri) }}{{ comment.reply_count }}</span>
+                        <span>{{ render_metric_icon(comment.reply_icon_uri, icon_color) }}{{ comment.reply_count }}</span>
                     {% endif %}
                 </div>
             {% endif %}
@@ -69,11 +69,11 @@
     </article>
 {%- endmacro %}
 
-{% macro render_comments(comments) -%}
+{% macro render_comments(comments, icon_color="") -%}
     {% if comments %}
         <section class="comments">
             <div class="comments-title">评论</div>
-            {% for comment in comments %}{{ render_comment(comment) }}{% endfor %}
+            {% for comment in comments %}{{ render_comment(comment, icon_color) }}{% endfor %}
         </section>
     {% endif %}
 {%- endmacro %}

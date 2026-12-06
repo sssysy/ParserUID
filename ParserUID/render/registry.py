@@ -76,6 +76,22 @@ class SkinPackage:
 
 
 @dataclass(frozen=True, slots=True)
+class BrokenSkinPack:
+    """扫描发现但未通过校验的损坏皮肤包。"""
+
+    name: str
+    source: SkinSource
+
+
+@dataclass(frozen=True, slots=True)
+class SkinScanReport:
+    """皮肤目录扫描结果，包含可用皮肤与已损坏皮肤。"""
+
+    packages: dict[str, SkinPackage]
+    broken: tuple[BrokenSkinPack, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ParserTemplateBundle:
     """解析器随包自带模板集合（与皮肤包同构）。"""
 
@@ -299,6 +315,8 @@ def load_parser_template_bundle(
 def _load_skin_package(pack_dir: Path, source: SkinSource) -> SkinPackage | None:
     try:
         manifest = load_skin_manifest(pack_dir)
+        if not skin_name_is_safe(manifest.name):
+            raise ValueError(f"皮肤名称不合法：{manifest.name}")
         if pack_dir.name != manifest.name:
             raise ValueError(f"皮肤目录名与 manifest.name 不一致：{pack_dir.name} != {manifest.name}")
         for template_name in manifest.templates.values():
@@ -322,6 +340,7 @@ def _scan_skin_root(
     root_dir: Path,
     source: SkinSource,
     packages: dict[str, SkinPackage],
+    broken: list[BrokenSkinPack],
 ) -> None:
     if not root_dir.is_dir():
         return
@@ -339,12 +358,15 @@ def _scan_skin_root(
             logger.warning(
                 f"[Parser·皮肤] 皮肤目录无效 | name={child.name} | source={source} | error_type={type(exc).__name__}",
             )
+            broken.append(BrokenSkinPack(name=child.name, source=source))
             continue
         if not resolved_child.is_relative_to(resolved_root):
             logger.warning(f"[Parser·皮肤] 皮肤目录越界被拒绝 | name={child.name} | source={source}")
+            broken.append(BrokenSkinPack(name=child.name, source=source))
             continue
         package = _load_skin_package(resolved_child, source)
         if package is None:
+            broken.append(BrokenSkinPack(name=child.name, source=source))
             continue
         if package.name in packages:
             existing = packages[package.name]
@@ -356,12 +378,18 @@ def _scan_skin_root(
         packages[package.name] = package
 
 
+def scan_skin_packs_report(*, builtin_dir: Path = BUILTIN_SKINS_DIR) -> SkinScanReport:
+    """扫描内置和第三方皮肤目录，返回可用皮肤清单与已损坏皮肤列表。"""
+    packages: dict[str, SkinPackage] = {}
+    broken: list[BrokenSkinPack] = []
+    _scan_skin_root(builtin_dir, "builtin", packages, broken)
+    _scan_skin_root(get_thirdparty_skins_dir(), "thirdparty", packages, broken)
+    return SkinScanReport(packages=packages, broken=tuple(broken))
+
+
 def scan_skin_packs(*, builtin_dir: Path = BUILTIN_SKINS_DIR) -> dict[str, SkinPackage]:
     """扫描内置和第三方皮肤目录，返回通过校验的候选清单。"""
-    packages: dict[str, SkinPackage] = {}
-    _scan_skin_root(builtin_dir, "builtin", packages)
-    _scan_skin_root(get_thirdparty_skins_dir(), "thirdparty", packages)
-    return packages
+    return scan_skin_packs_report(builtin_dir=builtin_dir).packages
 
 
 def resolve_skin_pack(

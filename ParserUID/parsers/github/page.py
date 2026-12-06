@@ -232,7 +232,9 @@ def _extract_markdown_blocks(
                 continue
 
             if (name == "div" and "highlight" in classes) or name == "pre":
-                code_text = child.get_text("\n").strip("\n")
+                code_el = child.find("pre") if name != "pre" else child
+                target = code_el if isinstance(code_el, Tag) else child
+                code_text = target.get_text("").strip("\n")
                 if code_text:
                     cap = 260 if compact else 420
                     if len(code_text) > cap:

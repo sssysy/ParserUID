@@ -80,7 +80,8 @@
         .comment-copy{margin-top:5px;font-size:14px;line-height:1.65;color:#334155;white-space:pre-wrap}
         .comment-meta{display:flex;gap:14px;margin-top:7px;font-size:11px;color:#94a3b8}
         .comment-meta span{display:flex;align-items:center;gap:4px}
-        .comment-meta img{width:12px;height:12px;display:block;opacity:.8}
+        .comment-meta img,.comment-meta .metric-icon{width:12px;height:12px;display:block}
+        .comment-meta img{opacity:.8}
         .replies{display:flex;flex-direction:column;gap:12px;margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(241,245,249,.88)}
         .reply-comment{margin-top:0;gap:10px;align-items:flex-start}
         .reply-comment .comment-avatar{width:32px;height:32px;flex:0 0 32px;border-radius:16px;margin-top:3px}
@@ -119,7 +120,7 @@
     </div>
     {{ render_repost(card.repost, quote_note_icon_uri, quote_warning_icon_uri) }}
     <div class="metrics">{{ render_metrics(card.metrics) }}</div>
-    {{ render_comments(card.comments) }}
+    {{ render_comments(card.comments, "#94a3b8") }}
     {% if card.extra_info %}<div class="extra">{{ card.extra_info }}</div>{% endif %}
     {% if card.author_description or card.author_uid %}
         <div class="profile">

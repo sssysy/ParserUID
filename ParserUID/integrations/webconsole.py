@@ -34,7 +34,13 @@ from ..parsers.config import (
     load_parser_user_config,
     save_parser_user_config,
 )
-from ..render.registry import SkinSource, SkinPackage, scan_skin_packs
+from ..render.registry import (
+    SkinSource,
+    SkinPackage,
+    SkinScanReport,
+    scan_skin_packs,
+    scan_skin_packs_report,
+)
 from ..render.settings import save_skin_pack, default_skin_pack
 
 register_plugin_page(
@@ -91,6 +97,7 @@ class SkinItemView(TypedDict):
     display_name: str
     version: str
     source: SkinSource
+    broken: bool
 
 
 class SkinsListResponse(TypedDict):
@@ -239,6 +246,11 @@ def _load_skin_packages() -> dict[str, SkinPackage]:
 
 
 @to_thread
+def _load_skin_scan_report() -> SkinScanReport:
+    return scan_skin_packs_report()
+
+
+@to_thread
 def _save_proxy_config(value: str) -> bool:
     return parser_config.set_config("proxy_url", value)
 
@@ -284,20 +296,31 @@ async def save_single_parser(name: str, payload: ParserUpdatePayload) -> ApiOk |
 
 @api.get("/parser-settings/skins")
 async def list_skins() -> ApiOk:
-    """返回可用皮肤包及当前配置。"""
-    packages = await _load_skin_packages()
+    """返回可用与已损坏皮肤包及当前配置。"""
+    report = await _load_skin_scan_report()
     skins: list[SkinItemView] = [
         {
             "name": package.name,
             "display_name": package.manifest.display_name,
             "version": package.manifest.version,
             "source": package.source,
+            "broken": False,
         }
-        for package in packages.values()
+        for package in report.packages.values()
     ]
+    skins.extend(
+        {
+            "name": item.name,
+            "display_name": item.name,
+            "version": "",
+            "source": item.source,
+            "broken": True,
+        }
+        for item in report.broken
+    )
 
     current_skin = default_skin_pack()
-    current_available = current_skin in packages
+    current_available = current_skin in report.packages
     message = f"当前使用的卡片皮肤为 {current_skin}。"
     if not current_available:
         message = f"当前皮肤 {current_skin} 不可用，请重新选择。"

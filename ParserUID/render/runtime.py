@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 import asyncio
 import inspect
+import importlib
+import threading
 import importlib.util
 from types import ModuleType
 from typing import TYPE_CHECKING, Final, Literal
@@ -142,6 +145,17 @@ def _resolve_skin_platform_template(card: PreviewCard, manifest: SkinManifest) -
     return None
 
 
+_CONTEXT_LOCK: Final = threading.Lock()
+_CONTEXT_CACHE: dict[Path, tuple[int, int, SkinContextCallable]] = {}
+
+
+def _safe_module_segment(name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    if not cleaned or cleaned[0].isdigit():
+        return f"_{cleaned}"
+    return cleaned
+
+
 def _resolve_render_target(
     card: PreviewCard,
     package: SkinPackage,
@@ -193,12 +207,14 @@ def _resolve_render_target(
                 profile=merge_render_profile(base, bundle_profile, card.render_profile),
             )
 
-    # 4 & 5. 皮肤包通用卡型（<card_type> / video） -> default 兜底
+    # 4 & 5. 皮肤包通用卡型（显式非默认 card_type / video / common） -> default 兜底
     selected_key = "default"
-    if card.card_type in manifest.templates:
+    if card.card_type != "common" and card.card_type in manifest.templates:
         selected_key = card.card_type
     elif card.is_video and "video" in manifest.templates:
         selected_key = "video"
+    elif card.card_type in manifest.templates:
+        selected_key = card.card_type
     template_name = manifest.templates[selected_key]
     base = _base_profile_for_template(card, selected_key)
     manifest_profile = manifest.profiles[template_name] if template_name in manifest.profiles else None
@@ -245,33 +261,56 @@ def _load_context_callable(target: _ResolvedTemplate) -> SkinContextCallable | N
     context_file = target.template_dir / "context.py"
     if not context_file.is_file():
         return None
-    if target.source == "skin":
-        parent_name = f"{__package__}.pack"
-        pkg_name = f"{parent_name}.{target.package_name}"
-        if target.is_thirdparty_skin:
-            _ensure_namespace_package(parent_name, pkg_name, target.template_dir)
-    else:
-        parent_name = f"{__package__}._parser_templates"
-        pkg_name = f"{parent_name}.{target.package_name}"
-        _ensure_namespace_package(parent_name, pkg_name, target.template_dir)
+    stat = context_file.stat()
+    cache_key = context_file.resolve()
+    safe_pkg = _safe_module_segment(target.package_name)
 
-    module_name = f"{pkg_name}.context"
-    spec = importlib.util.spec_from_file_location(module_name, context_file)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"无法加载模板 context.py：{target.template_dir.name}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        sys.modules.pop(module_name, None)
-        raise
-    if "prepare_context" not in module.__dict__:
-        raise ValueError(f"模板 context.py 缺少 prepare_context：{target.template_dir.name}")
-    function = module.__dict__["prepare_context"]
-    if not callable(function):
-        raise ValueError(f"prepare_context 不可调用：{target.template_dir.name}")
-    return function
+    with _CONTEXT_LOCK:
+        if cache_key in _CONTEXT_CACHE:
+            mtime_ns, size, cached_func = _CONTEXT_CACHE[cache_key]
+            if mtime_ns == stat.st_mtime_ns and size == stat.st_size:
+                return cached_func
+
+        if target.source == "skin":
+            if target.is_thirdparty_skin:
+                # 与内置 pack.<name> 保持相同三层深度，避免污染内置 render.pack 命名空间。
+                parent_name = f"{__package__}._thirdparty_skins"
+                pkg_name = f"{parent_name}.{safe_pkg}"
+                _ensure_namespace_package(parent_name, pkg_name, target.template_dir)
+            else:
+                parent_name = f"{__package__}.pack"
+                importlib.import_module(parent_name)
+                pkg_name = f"{parent_name}.{safe_pkg}"
+                if safe_pkg != target.package_name:
+                    _ensure_namespace_package(parent_name, pkg_name, target.template_dir)
+        else:
+            parent_name = f"{__package__}._parser_templates"
+            pkg_name = f"{parent_name}.{safe_pkg}"
+            _ensure_namespace_package(parent_name, pkg_name, target.template_dir)
+
+        module_name = f"{pkg_name}.context"
+        spec = importlib.util.spec_from_file_location(module_name, context_file)
+        if spec is None or spec.loader is None:
+            raise ValueError(f"无法加载模板 context.py：{target.template_dir.name}")
+        module = importlib.util.module_from_spec(spec)
+        had_previous = module_name in sys.modules
+        previous_module = sys.modules[module_name] if had_previous else None
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+            if "prepare_context" not in module.__dict__:
+                raise ValueError(f"模板 context.py 缺少 prepare_context：{target.template_dir.name}")
+            function = module.__dict__["prepare_context"]
+            if not callable(function):
+                raise ValueError(f"prepare_context 不可调用：{target.template_dir.name}")
+        except Exception:
+            if previous_module is not None:
+                sys.modules[module_name] = previous_module
+            else:
+                sys.modules.pop(module_name, None)
+            raise
+        _CONTEXT_CACHE[cache_key] = (stat.st_mtime_ns, stat.st_size, function)
+        return function
 
 
 def _build_prepare_kwargs(
