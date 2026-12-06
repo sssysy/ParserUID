@@ -83,9 +83,9 @@ def normalize_image_url(value: str, base_url: str) -> str:
     if value.startswith("//"):
         value = f"https:{value}"
     if value.startswith(("./", "../")):
-        value = urljoin("https://img.nga.178.com/attachments/", value)
+        value = urljoin("https://img.nga.cn/attachments/", value)
     elif not value.startswith(("http://", "https://")):
-        value = urljoin("https://img.nga.178.com/attachments/", value.lstrip("/"))
+        value = urljoin("https://img.nga.cn/attachments/", value.lstrip("/"))
     else:
         value = urljoin(base_url, value)
     parsed = urlparse(value)
