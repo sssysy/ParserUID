@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import asyncio
-import tempfile
+import hashlib
 from typing import ClassVar
 from pathlib import Path
 from collections.abc import Sequence
@@ -16,21 +16,19 @@ from .media import (
     InstagramPost,
     InstagramMedia,
     InstagramTarget,
-    image_urls,
+    build_post,
     parse_target,
-    author_avatar,
-    video_formats,
-    pick_thumbnail,
-    unwrap_entries,
-    format_selector,
 )
+from .client import InstagramClient, AsyncCurlClientLike
+from .models import InstagramProduct
+from ..config import ParserItemConfig
 from ...core.config import MAX_CARD_IMAGE_BLOCKS
 from ...core.models import Platform, ContentItem, VideoContent
+from ...media.ffmpeg import FFmpegUnavailable, merge_av
 from ...render.blocks import build_image_blocks
-from ...render.models import ImageBlock
+from ...render.models import Metric, ImageBlock
 from ...core.exceptions import ParseException, DownloadException
-
-COOKIE_DOMAIN = ".instagram.com"
+from ...core.text_utils import format_num
 
 
 class InstagramParser(BaseParser):
@@ -39,13 +37,21 @@ class InstagramParser(BaseParser):
         display_name="Instagram",
     )
 
+    def __init__(self, config: ParserItemConfig | None = None) -> None:
+        super().__init__(config)
+        self._ig_client = InstagramClient()
+
     @property
-    def ig_headers(self) -> dict[str, str]:
-        headers = {
+    def media_headers(self) -> dict[str, str]:
+        return {
             "Origin": "https://www.instagram.com",
             "Referer": "https://www.instagram.com/",
         }
-        cookie = self.get_config_value("cookie")
+
+    @property
+    def ig_headers(self) -> dict[str, str]:
+        headers = self.media_headers
+        cookie = self.get_config_value("cookie").strip()
         if cookie:
             headers["Cookie"] = cookie
         return headers
@@ -79,8 +85,12 @@ class InstagramParser(BaseParser):
         if target.kind == "share":
             target = await self._resolve_share(target)
 
-        info = await self._extract(target)
-        post = self._build_post(target, info)
+        product = await self._fetch_product(target)
+        post = build_post(
+            target,
+            product,
+            video_quality=self.get_config_value("video_quality", "auto"),
+        )
         await self._send_description(post)
 
         contents = self._build_contents(post)
@@ -98,75 +108,26 @@ class InstagramParser(BaseParser):
             raise ParseException("Instagram 分享链接未跳转到作品页")
         return resolved
 
-    async def _extract(self, target: InstagramTarget) -> dict[str, object]:
-        cookie = self.get_config_value("cookie")
-        cookie_file = self._cookie_file(cookie)
-        try:
-            return await self.downloader.ytdlp_extract_raw(
-                target.url,
-                cookiefile=cookie_file,
-                headers=self.ig_headers,
-                proxy=self.proxy,
-                ignore_no_formats_error=True,
-            )
-        except (DownloadException, OSError, ValueError) as exc:
-            logger.warning(f"[instagram] 元数据获取失败 | error={exc} | shortcode={target.shortcode}")
-            raise ParseException("Instagram 作品信息获取失败") from exc
-        finally:
-            if cookie_file is not None:
-                await asyncio.to_thread(cookie_file.unlink, missing_ok=True)
+    async def _fetch_product(self, target: InstagramTarget) -> InstagramProduct:
+        raw_session = await self.get_curl_client("chrome")
+        if not isinstance(raw_session, AsyncCurlClientLike):
+            raise ParseException("Instagram HTTP 会话初始化异常")
+        return await self._ig_client.fetch_product(
+            raw_session,
+            target,
+            cookie=self.get_config_value("cookie").strip(),
+        )
 
     @staticmethod
-    def _build_post(target: InstagramTarget, info: dict[str, object]) -> InstagramPost:
-        entries = unwrap_entries(info)
-        if not entries:
-            raise ParseException("Instagram 作品条目列表为空")
-
-        medias: list[InstagramMedia] = []
-        for entry in entries:
-            formats = video_formats(entry)
-            if formats:
-                selected = max(
-                    formats,
-                    key=lambda item: _int_or_zero(item.get("height")),
-                )
-                medias.append(
-                    InstagramMedia(
-                        kind="video",
-                        url=str(selected["url"]),
-                        cover=pick_thumbnail(entry),
-                        duration=_float_or_zero(entry.get("duration")),
-                    )
-                )
-                continue
-            for url in image_urls(entry):
-                medias.append(InstagramMedia(kind="image", url=url))
-
-        if not medias:
-            raise ParseException("Instagram 作品没有可发送的媒体")
-
-        author = _text(info.get("channel")) or _text(info.get("uploader"))
-        title = author or _text(info.get("description")) or _text(info.get("title"))
-        author_id = _text(info.get("uploader_id"))
-        timestamp = info.get("timestamp")
-        cover = next(
-            (item.cover for item in medias if item.kind == "video" and item.cover),
-            None,
-        ) or next(
-            (item.url for item in medias if item.kind == "image"),
-            None,
-        )
-        return InstagramPost(
-            target=target,
-            title=title,
-            author=author,
-            author_id=author_id,
-            author_avatar=author_avatar(info),
-            text=_text(info.get("description")),
-            timestamp=int(str(timestamp)) if timestamp else None,
-            cover=cover,
-            medias=tuple(medias),
-        )
+    def _build_metrics(post: InstagramPost) -> tuple[Metric, ...]:
+        items: list[Metric] = []
+        if post.view_count is not None and post.view_count > 0:
+            items.append(Metric(label="播放", value=format_num(post.view_count)))
+        if post.like_count is not None:
+            items.append(Metric(label="点赞", value=format_num(post.like_count)))
+        if post.comment_count is not None:
+            items.append(Metric(label="评论", value=format_num(post.comment_count)))
+        return tuple(items)
 
     async def _send_description(self, post: InstagramPost) -> None:
         author = None
@@ -174,8 +135,10 @@ class InstagramParser(BaseParser):
             author = self.create_author(
                 post.author,
                 avatar_url=post.author_avatar,
+                avatar_headers=self.media_headers,
                 uid=post.author_id,
             )
+        metrics = self._build_metrics(post)
         if post.is_video_post:
             video = next(item for item in post.medias if item.kind == "video")
             await self.send_info(
@@ -183,10 +146,12 @@ class InstagramParser(BaseParser):
                 card_type="video",
                 author=author,
                 cover_url=post.cover,
+                cover_headers=self.media_headers,
                 video_duration=f"{int(video.duration)}秒" if video.duration > 0 else None,
                 text=post.text or "",
                 url=post.target.url,
                 timestamp=post.timestamp,
+                metrics=metrics,
             )
             return
         video_count = sum(item.kind == "video" for item in post.medias)
@@ -195,9 +160,11 @@ class InstagramParser(BaseParser):
             card_type="common",
             author=author,
             cover_url=post.cover,
+            cover_headers=self.media_headers,
             text=post.text or "",
             url=post.target.url,
             timestamp=post.timestamp,
+            metrics=metrics,
             blocks=self._image_blocks(post),
         )
 
@@ -214,8 +181,8 @@ class InstagramParser(BaseParser):
         for media in post.medias:
             if media.kind == "video":
 
-                async def _load_video(media_url: str = media.url) -> Path:
-                    return await self._download_media(media_url)
+                async def _load_video(item: InstagramMedia = media) -> Path:
+                    return await self._download_video(item)
 
                 contents.append(
                     VideoContent(
@@ -225,80 +192,55 @@ class InstagramParser(BaseParser):
                     )
                 )
                 continue
-            contents.extend(self.create_image_contents([media.url], headers=self.ig_headers, proxy=self.proxy))
+            contents.extend(self.create_image_contents([media.url], headers=self.media_headers, proxy=self.proxy))
         return contents
 
-    async def _download_media(self, url: str) -> Path:
-        """直接下载轮播条目的真实媒体地址，避免重解同一作品。"""
-        headers = self.ig_headers
+    async def _download_video(self, media: InstagramMedia) -> Path:
+        """优先合并 DASH 音视频轨，失败时降级到渐进式 MP4 直链。"""
+        headers = self.media_headers
+        if media.audio_url is not None:
+            try:
+                video_path, audio_path = await asyncio.gather(
+                    self.downloader.download_video(
+                        media.url,
+                        headers=headers,
+                        proxy=self.proxy,
+                    ),
+                    self.downloader.download_audio(
+                        media.audio_url,
+                        headers=headers,
+                        proxy=self.proxy,
+                    ),
+                )
+                digest = hashlib.sha256(f"{media.url}|{media.audio_url}".encode()).hexdigest()[:16]
+                output_path = self.downloader.cache_dir / f"instagram_{digest}.mp4"
+                return await merge_av(
+                    video_path=video_path,
+                    audio_path=audio_path,
+                    output_path=output_path,
+                )
+            except (DownloadException, FFmpegUnavailable, RuntimeError, OSError) as exc:
+                logger.warning(f"[Parser·Instagram] DASH 音视频下载或合并失败 | error_type={type(exc).__name__}")
+                if media.fallback_url is None:
+                    raise ParseException("Instagram 视频下载失败") from exc
+                try:
+                    return await self.downloader.download_video(
+                        media.fallback_url,
+                        headers=headers,
+                        proxy=self.proxy,
+                    )
+                except DownloadException as fallback_exc:
+                    logger.warning(f"[Parser·Instagram] 降级视频下载失败 | error_type={type(fallback_exc).__name__}")
+                    raise ParseException("Instagram 视频下载失败") from fallback_exc
+
+        fallback_urls = [media.fallback_url] if media.fallback_url is not None else None
         try:
             return await self.downloader.download_video(
-                url,
+                media.url,
                 headers=headers,
                 proxy=self.proxy,
-            )
-        except DownloadException:
-            pass
-
-        custom_opts: dict[str, object] = {
-            "format": format_selector(self.get_config_value("video_quality", "auto")),
-        }
-        cookie_file = self._cookie_file(self.get_config_value("cookie"))
-        try:
-            return await self.downloader.download_with_ytdlp(
-                url,
-                proxy=self.proxy,
-                cookiefile=cookie_file,
-                custom_opts=custom_opts,
+                fallback_urls=fallback_urls,
             )
         except DownloadException as exc:
-            logger.warning(f"[instagram] 视频下载失败 | error={exc}")
+            logger.warning(f"[Parser·Instagram] 视频下载失败 | error_type={type(exc).__name__}")
             raise ParseException("Instagram 视频下载失败") from exc
-        finally:
-            if cookie_file is not None:
-                await asyncio.to_thread(cookie_file.unlink, missing_ok=True)
-
-    @staticmethod
-    def _cookie_file(cookie: str) -> Path | None:
-        """将配置 Cookie 写入受限的临时 Netscape 文件供 yt-dlp 读取。"""
-        if not cookie.strip():
-            return None
-        file = tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            suffix=".cookies.txt",
-            prefix="instagram_",
-            delete=False,
-        )
-        path = Path(file.name)
-        try:
-            file.write("# Netscape HTTP Cookie File\n")
-            for raw_pair in cookie.split(";"):
-                name, separator, value = raw_pair.strip().partition("=")
-                if not separator or not name or not value:
-                    continue
-                file.write(f"{COOKIE_DOMAIN}\tTRUE\t/\tTRUE\t0\t{name}\t{value}\n")
-        finally:
-            file.close()
-        return path
-
-
-def _text(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    return text or None
-
-
-def _int_or_zero(value: object) -> int:
-    try:
-        return int(str(value or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _float_or_zero(value: object) -> float:
-    try:
-        return float(str(value or 0))
-    except (TypeError, ValueError):
-        return 0.0
