@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Final
 from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
@@ -54,6 +55,41 @@ MEDIA_LABELS: dict[MediaKind, str] = {
     "audio": "音频",
     "file": "文件",
 }
+MAX_TEXT_SEGMENT_LENGTH: Final = 1500
+_SENTENCE_BREAK_CHARS: Final = ("。", "！", "？", "!", "?", "；", ";")
+
+
+def split_long_text(text: str, *, limit: int = MAX_TEXT_SEGMENT_LENGTH) -> tuple[str, ...]:
+    """将超过上限的长文本按段落/换行边界切分为多段。"""
+    if not text:
+        return ()
+    if limit <= 0 or len(text) <= limit:
+        return (text,)
+    chunks: list[str] = []
+    remaining = text
+    min_cut = limit // 2
+    while len(remaining) > limit:
+        window = remaining[:limit]
+        cut = -1
+        for sep in ("\n\n", "\n"):
+            pos = window.rfind(sep)
+            if pos >= min_cut:
+                cut = pos + len(sep)
+                break
+        if cut < 0:
+            for idx in range(len(window) - 1, min_cut - 1, -1):
+                if window[idx] in _SENTENCE_BREAK_CHARS:
+                    cut = idx + 1
+                    break
+        if cut < 0:
+            cut = limit
+        piece = remaining[:cut].strip()
+        if piece:
+            chunks.append(piece)
+        remaining = remaining[cut:].lstrip()
+    if remaining.strip():
+        chunks.append(remaining.strip())
+    return tuple(chunks)
 
 
 @to_thread
@@ -247,7 +283,8 @@ async def build_single_content_segments(
         if not isinstance(item, TextContentProtocol):
             raise TypeError("文本内容必须提供 text()")
         text = item.text()
-        return _BuiltContent(segments=(MessageSegment.text(text),) if text else ())
+        chunks = split_long_text(text)
+        return _BuiltContent(segments=tuple(MessageSegment.text(chunk) for chunk in chunks))
     if not isinstance(item, MediaContentProtocol):
         raise TypeError("媒体内容必须提供 path()")
     built = await _build_media_segment(item, kind, capabilities)
@@ -326,6 +363,7 @@ async def execute_delivery_plan(
         stage_failures: list[str] = []
         pending_segments: list[Message] = []
         pending_count = 0
+        pending_split_text = False
         pending_tags: set[str] = set()
         pending_notices: list[str] = []
 
@@ -338,17 +376,19 @@ async def execute_delivery_plan(
                 any_sent = True
 
         async def flush_pending() -> None:
-            nonlocal any_sent, pending_count
+            nonlocal any_sent, pending_count, pending_split_text
             if not pending_segments:
                 return
             snapshot = list(pending_segments)
             count = pending_count
+            send_individually = pending_split_text
             tags_snapshot = set(pending_tags)
             notices_snapshot = list(pending_notices)
             pending_segments.clear()
             pending_tags.clear()
             pending_notices.clear()
             pending_count = 0
+            pending_split_text = False
             should_merge = caps.forward_threshold > 0 and count >= caps.forward_threshold
             used_text_fallback = False
             if should_merge:
@@ -360,6 +400,11 @@ async def execute_delivery_plan(
                     fallback = build_text_fallback(summary, count)
                     ok = await _send_raw(bot, MessageSegment.text(fallback))
                     used_text_fallback = True
+            elif send_individually and len(snapshot) > 1:
+                ok = False
+                for seg in snapshot:
+                    if await _send_raw(bot, [seg]):
+                        ok = True
             else:
                 ok = await _send_raw(bot, snapshot)
             if ok:
@@ -386,7 +431,7 @@ async def execute_delivery_plan(
             suppress_failures: bool = False,
         ) -> tuple[bool, tuple[str, ...]]:
             """尝试执行单个投递项，返回 (是否已投递或已入队, 产生的失败提示)。"""
-            nonlocal any_sent, pending_count
+            nonlocal any_sent, pending_count, pending_split_text
             if await should_skip_now(item.skip_if_delivered):
                 return False, ()
 
@@ -449,7 +494,14 @@ async def execute_delivery_plan(
 
             if item.merge_policy == "never":
                 await flush_pending()
-                if await _send_raw(bot, list(built.segments)):
+                if len(built.segments) > 1:
+                    sent_any = False
+                    for seg in built.segments:
+                        if await _send_raw(bot, [seg]):
+                            sent_any = True
+                else:
+                    sent_any = await _send_raw(bot, list(built.segments))
+                if sent_any:
                     any_sent = True
                     delivered_tags.update(item.tags)
                     delivered_tags.update(extra_tags)
@@ -473,7 +525,9 @@ async def execute_delivery_plan(
                 return False, built.failures
 
             pending_segments.extend(built.segments)
-            pending_count += 1
+            pending_count += len(built.segments)
+            if len(built.segments) > 1:
+                pending_split_text = True
             pending_tags.update(item.tags)
             pending_tags.update(extra_tags)
             pending_notices.extend(built.notices)

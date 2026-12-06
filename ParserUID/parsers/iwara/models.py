@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Final
 from datetime import datetime
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, parse_qs, urlparse
 from collections.abc import Sequence
 
 from msgspec import Struct
@@ -57,6 +57,7 @@ class IwaraVideoRaw(Struct):
     user: IwaraUserRaw = IwaraUserRaw()
     tags: list[IwaraTagRaw] = []
     thumbnail: int = 0
+    customThumbnail: IwaraFileRaw | None = None
     createdAt: str = ""
 
 
@@ -100,11 +101,39 @@ def parse_timestamp(raw: str) -> int:
         return 0
 
 
-def video_thumbnail_url(file: IwaraFileRaw | None, thumbnail: int) -> str | None:
-    if file is None or not file.id:
+def _youtube_video_id(url: str | None) -> str | None:
+    if not url or not is_supported_embed_url(url):
         return None
-    number = str(thumbnail).zfill(2)
-    return f"https://{IMAGE_HOST}/image/thumbnail/{quote(file.id, safe='')}/thumbnail-{number}.jpg"
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if host == "youtu.be" and segments:
+        return segments[0]
+    if parsed.path == "/watch":
+        video_id = (parse_qs(parsed.query).get("v") or [""])[0].strip()
+        return video_id or None
+    if len(segments) >= 2 and segments[0] in {"embed", "shorts", "live"}:
+        return segments[1]
+    return None
+
+
+def video_thumbnail_url(
+    file: IwaraFileRaw | None,
+    thumbnail: int,
+    *,
+    custom_thumbnail: IwaraFileRaw | None = None,
+    embed_url: str | None = None,
+) -> str | None:
+    custom = image_thumbnail_url(custom_thumbnail)
+    if custom:
+        return custom
+    if file is not None and file.id:
+        number = str(thumbnail).zfill(2)
+        return f"https://{IMAGE_HOST}/image/thumbnail/{quote(file.id, safe='')}/thumbnail-{number}.jpg"
+    yt_id = _youtube_video_id(embed_url)
+    if yt_id:
+        return f"https://i.ytimg.com/vi/{quote(yt_id, safe='')}/hqdefault.jpg"
+    return None
 
 
 def image_thumbnail_url(raw: IwaraFileRaw | None) -> str | None:

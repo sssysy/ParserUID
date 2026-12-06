@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal, ClassVar, TypeAlias
 from dataclasses import dataclass
 
-from .models import BadgeTone, QuoteTone
+from .models import BadgeTone, QuoteTone, TextBlockStyle
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +39,7 @@ class TemplateComment:
 @dataclass(frozen=True, slots=True)
 class TemplateText:
     text: str
+    style: TextBlockStyle = "paragraph"
     kind: ClassVar[Literal["text"]] = "text"
 
 

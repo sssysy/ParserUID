@@ -17,6 +17,7 @@ from ..config import ParserItemConfig
 from .quality import resolve_audio, fetch_privilege
 from .request import KugouRequest
 from ...core.models import Platform, MusicCardInfo
+from ...render.models import Metric
 from ...core.exceptions import ParseException
 from ...delivery.models import DeliveryPlan
 
@@ -89,8 +90,15 @@ class KugouParser(BaseParser):
         audio = await resolve_audio(client, request, merged, option)
         lyric = await fetch_lyric(client, merged.hash)
 
+        title = meta.title if meta.title != "未知歌曲" else (privilege.name or meta.title)
+        singer = meta.singer if meta.singer != "未知歌手" else (privilege.singer or meta.singer)
+        album = meta.album or privilege.album
+        duration = meta.duration if meta.duration > 0 else audio.duration
+
         quality_label = QUALITY_LABELS.get(option.quality, option.quality)
-        extra_parts = [f"音质: {quality_label}", f"格式: {audio.extension}", f"时长: {_duration(meta.duration)}"]
+        extra_parts = [f"音质: {quality_label}", f"格式: {audio.extension}", f"时长: {_duration(duration)}"]
+        if album:
+            extra_parts.append(f"专辑: {album}")
         if option.free_listen:
             extra_parts.append("概念版免费听")
         if profile.is_lite:
@@ -101,11 +109,18 @@ class KugouParser(BaseParser):
         if merged.album_audio_id:
             source_url = f"https://h5.kugou.com/v2/v-5a15aeb1/index.html?album_audio_id={merged.album_audio_id}"
 
+        metrics: list[Metric] = []
+        if duration > 0:
+            metrics.append(Metric(label="时长", value=_duration(duration)))
+        if album:
+            metrics.append(Metric(label="专辑", value=album))
+
         card = self.build_card(
-            title=meta.title,
-            author=self.create_author(meta.singer),
+            title=title,
+            author=self.create_author(singer, avatar_url=meta.singer_avatar or meta.cover_url or None),
             url=source_url,
             cover_url=meta.cover_url or None,
+            metrics=tuple(metrics),
             extra_info=" | ".join(extra_parts),
         )
 
@@ -120,13 +135,13 @@ class KugouParser(BaseParser):
 
         content = self.create_audio_content(
             loader=load_audio,
-            duration=meta.duration,
+            duration=duration,
         )
         music_card = MusicCardInfo(
             audio_url=audio.url,
             source_url=source_url,
-            title=meta.title,
-            artist=meta.singer,
+            title=title,
+            artist=singer,
             cover_url=meta.cover_url or "",
         )
         return self.plan(

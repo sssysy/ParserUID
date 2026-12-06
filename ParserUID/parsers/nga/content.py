@@ -83,9 +83,9 @@ def normalize_image_url(value: str, base_url: str) -> str:
     if value.startswith("//"):
         value = f"https:{value}"
     if value.startswith(("./", "../")):
-        value = urljoin("https://bbs.nga.cn/attachments/", value)
+        value = urljoin("https://img.nga.178.com/attachments/", value)
     elif not value.startswith(("http://", "https://")):
-        value = urljoin("https://bbs.nga.cn/attachments/", value.lstrip("/"))
+        value = urljoin("https://img.nga.178.com/attachments/", value.lstrip("/"))
     else:
         value = urljoin(base_url, value)
     parsed = urlparse(value)
@@ -193,11 +193,11 @@ def parse_bbcode_segments(source: str, base_url: str) -> list[Segment]:
     source = html.unescape(source.replace("\xa0", " "))
     segments: list[Segment] = []
     for part in re.split(
-        r"(\[img\][^\[]*?\[/img\])",
+        r"(\[img(?:=[^\]]*)?\][^\[]*?\[/img\])",
         source,
         flags=re.IGNORECASE | re.DOTALL,
     ):
-        image_match = re.fullmatch(r"\[img\](.*?)\[/img\]", part, re.IGNORECASE | re.DOTALL)
+        image_match = re.fullmatch(r"\[img(?:=[^\]]*)?\](.*?)\[/img\]", part, re.IGNORECASE | re.DOTALL)
         if image_match:
             image = normalize_image_url(image_match.group(1), base_url)
             if image:
@@ -245,15 +245,41 @@ def _clean_bbcode_text(source: str) -> str:
     return clean_text(source)
 
 
+def _merge_segments(segments: list[Segment]) -> list[Segment]:
+    merged: list[Segment] = []
+    seen_images: set[str] = set()
+    for kind, value in segments:
+        if not value:
+            continue
+        if kind == "image":
+            key = value.split("?", 1)[0]
+            if key in seen_images:
+                continue
+            seen_images.add(key)
+            merged.append(("image", value))
+            continue
+        if merged and merged[-1][0] == "text":
+            merged[-1] = ("text", f"{merged[-1][1]}\n\n{value}")
+        else:
+            merged.append(("text", value))
+    return merged
+
+
 def extract_segments(raw_content: str, base_url: str) -> list[Segment]:
     value = raw_content.strip()
     if not value:
         return []
     if "<" in value and ">" in value:
-        segments = parse_html_segments(value, base_url)
-        if segments:
-            return segments
-    return parse_bbcode_segments(value, base_url)
+        html_segments = parse_html_segments(value, base_url)
+        if html_segments:
+            expanded: list[Segment] = []
+            for kind, item in html_segments:
+                if kind == "text":
+                    expanded.extend(parse_bbcode_segments(item, base_url))
+                else:
+                    expanded.append((kind, item))
+            return _merge_segments(expanded)
+    return _merge_segments(parse_bbcode_segments(value, base_url))
 
 
 @dataclass(slots=True)

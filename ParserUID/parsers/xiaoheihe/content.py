@@ -201,6 +201,7 @@ class PostContent:
     author_uid: str | None
     author_description: str | None
     timestamp: int | None
+    description: str | None = None
 
 
 def build_post_content(link: dict, *, original_image: bool) -> PostContent:
@@ -262,8 +263,9 @@ def build_post_content(link: dict, *, original_image: bool) -> PostContent:
         author_name=clean_text(str(user.get("username") or user.get("nickname") or "")) or "小黑盒用户",
         author_avatar=normalize_media_url(str(user.get("avatar") or "")) or None,
         author_uid=str(user.get("userid") or "") or None,
-        author_description=description,
+        author_description=None,
         timestamp=_number(link.get("create_at")) or None,
+        description=description,
     )
 
 

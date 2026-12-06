@@ -174,19 +174,25 @@ class XiaoheiheParser(BaseParser):
             description=content.author_description,
             uid=content.author_uid,
         )
+        blocks = build_card_blocks(
+            [(kind, value) for kind, value, _ in content.segments if kind in {"text", "image", "live"}],
+            limit=self.card_image_limit,
+        )
+        card_text = (
+            (content.body_text or content.description or "")
+            if content.video_url
+            else ("" if blocks else (content.body_text or content.description or ""))
+        )
         await self.send_info(
             title=content.title,
             card_type="video" if content.video_url else "common",
             author=author,
             cover_url=cover,
-            text="" if show_text else (content.body_text or ""),
+            text=card_text,
             url=url,
             extra_info=" · ".join(info) if info else None,
             metrics=tuple(content.metrics),
-            blocks=build_card_blocks(
-                [(kind, value) for kind, value, _ in content.segments if kind in {"text", "image", "live"}],
-                limit=self.card_image_limit,
-            ),
+            blocks=blocks,
         )
         return self.result(contents)
 

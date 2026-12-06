@@ -240,7 +240,6 @@ class TelegramParser(BaseParser):
     async def _send_description(self, post: TelegramPost) -> None:
         author = self._author(post)
         text = self._description_text(post)
-        extra = self._extra(post)
         metrics = self._metrics(post)
         cover_url = self._cover_url(post)
         repost = self._repost(post)
@@ -257,7 +256,6 @@ class TelegramParser(BaseParser):
                 text=text,
                 timestamp=post.timestamp,
                 url=self._post_url(post),
-                extra_info=extra,
                 metrics=metrics,
                 repost=repost,
                 video_duration=(self._format_duration(video.duration) if video.duration > 0 else None),
@@ -271,7 +269,6 @@ class TelegramParser(BaseParser):
             text=text,
             timestamp=post.timestamp,
             url=self._post_url(post),
-            extra_info=extra,
             metrics=metrics,
             repost=repost,
             blocks=self._image_blocks(post),
@@ -344,7 +341,7 @@ class TelegramParser(BaseParser):
         metrics: list[Metric] = []
         if post.views:
             metrics.append(Metric(label="浏览", value=post.views))
-        metrics.extend(Metric(label=item.label, value=item.count) for item in post.reactions)
+        metrics.extend(Metric(label=item.label, value=item.count, show_icon=False) for item in post.reactions)
         return tuple(metrics)
 
     def _repost(self, post: TelegramPost) -> PreviewCard | None:
@@ -370,8 +367,6 @@ class TelegramParser(BaseParser):
                     return candidate
         if post.preview is not None and _is_trusted_media_url(post.preview.thumb):
             return post.preview.thumb
-        if _is_trusted_media_url(post.channel_avatar):
-            return post.channel_avatar
         return None
 
     def _build_contents(self, post: TelegramPost) -> list[ContentItem]:

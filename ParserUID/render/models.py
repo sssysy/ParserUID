@@ -11,6 +11,7 @@ DEFAULT_CARD_FOOTER: Final = "Create by GsCore & Power by ParserUID"
 
 BadgeTone: TypeAlias = Literal["neutral", "info", "success", "warning", "danger"]
 QuoteTone: TypeAlias = Literal["neutral", "note", "tip", "warning", "danger"]
+TextBlockStyle: TypeAlias = Literal["paragraph", "heading1", "heading2", "heading3"]
 RenderTheme: TypeAlias = Literal["light", "dark"]
 RgbColor: TypeAlias = tuple[int, int, int]
 
@@ -22,6 +23,7 @@ class Metric:
     label: str
     value: str
     icon_path: Path | None = None
+    show_icon: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +58,7 @@ class TextBlock:
     """放在正文原始位置的文本。"""
 
     text: str
+    style: TextBlockStyle = "paragraph"
     kind: ClassVar[Literal["text"]] = "text"
 
 

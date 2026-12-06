@@ -61,17 +61,23 @@ def _metric_icon_name(label: str) -> IconName:
         "阅读": "eye",
         "观看": "eye",
         "浏览": "eye",
+        "查看": "eye",
         "播放": "play",
         "点赞": "heart",
         "获赞": "heart",
         "喜欢": "heart",
+        "赞同": "heart",
         "评论": "comment",
+        "回复": "reply",
         "收藏": "star",
         "追番": "star",
+        "书签": "bookmark",
         "分享": "share",
+        "转推": "share",
         "投币": "coin",
-        "粉丝": "heart",
-        "关注": "heart",
+        "粉丝": "fans",
+        "关注": "follow",
+        "时长": "clock",
     }
     return lookup[label] if label in lookup else "eye"
 
@@ -82,6 +88,8 @@ def _svg_uri(name: IconName) -> str:
 
 
 def _metric_icon(metric: Metric, *, metric_color: str) -> TemplateMetric:
+    if not metric.show_icon:
+        return TemplateMetric(label=metric.label, value=metric.value)
     path = metric.icon_path
     if path is None:
         path = METRIC_ICON_DIR / f"{_metric_icon_name(metric.label)}.svg"
@@ -199,7 +207,7 @@ def _blocks(card: PreviewCard) -> tuple[TemplateBlock, ...]:
     for block in card.blocks:
         if isinstance(block, TextBlock):
             flush()
-            result.append(TemplateText(block.text))
+            result.append(TemplateText(block.text, style=block.style))
             continue
         if isinstance(block, KeyValueBlock):
             flush()

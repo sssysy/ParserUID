@@ -13,6 +13,8 @@ from collections.abc import Sequence
 import msgspec
 from PIL import Image, ImageFilter
 
+from gsuid_core.logger import logger
+
 from ..base import BaseParser, handle
 from .models import (
     IMAGE_HOST,
@@ -86,7 +88,12 @@ class IwaraParser(BaseParser):
         else:
             raise ParseException("Iwara 视频没有可用的下载地址")
 
-        thumb = video_thumbnail_url(video.file, video.thumbnail)
+        thumb = video_thumbnail_url(
+            video.file,
+            video.thumbnail,
+            custom_thumbnail=video.customThumbnail,
+            embed_url=video.embedUrl,
+        )
         cover_path = await self._get_cover(thumb, video.rating)
 
         author_name = f"{video.user.name} ({video.user.username})" if video.user.username else video.user.name
@@ -175,6 +182,9 @@ class IwaraParser(BaseParser):
         )
 
         items = self._build_image_contents(urls, blur=blurred)
+        text_parts = [part for part in (image_data.title.strip(), desc_text) if part]
+        if text_parts:
+            items.insert(0, self.create_text_content("\n\n".join(text_parts)))
         return self.result(items)
 
     async def _resolve_video_url(self, file_url: str, quality: str) -> tuple[str, str]:
@@ -208,11 +218,16 @@ class IwaraParser(BaseParser):
         if not url:
             return None
         nsfw_mode = self.get_config_value("nsfw", "blur")
-        cover_path = await self.downloader.download_image(
-            url,
-            headers={"Referer": "https://www.iwara.tv/"},
-            proxy=self.proxy,
-        )
+        headers = {"Referer": "https://www.iwara.tv/"} if is_iwara_url(url) else {}
+        try:
+            cover_path = await self.downloader.download_image(
+                url,
+                headers=headers,
+                proxy=self.proxy,
+            )
+        except (ParseException, OSError, TimeoutError) as exc:
+            logger.warning(f"[Parser·Iwara] 封面下载失败，降级无封面 | error_type={type(exc).__name__}")
+            return None
         if rating == "ecchi" and nsfw_mode == "blur":
             return await asyncio.to_thread(self._blur, cover_path)
         return cover_path

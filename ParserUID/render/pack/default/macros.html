@@ -80,11 +80,17 @@
 
 {% macro render_image_group(group) -%}
     {% if group.layout == "single" %}
-        <div class="single-image"><img src="{{ group.images[0].uri }}" width="{{ group.images[0].width }}" height="{{ group.images[0].height }}" alt=""></div>
+        <div class="single-image">
+            <img src="{{ group.images[0].uri }}" width="{{ group.images[0].width }}" height="{{ group.images[0].height }}" alt="">
+            {% if group.images[0].caption %}<div class="image-caption">{{ group.images[0].caption }}</div>{% endif %}
+        </div>
     {% elif group.layout == "stacked" %}
         <div class="stacked-images">
             {% for image in group.images %}
-                <img src="{{ image.uri }}" width="{{ image.width }}" height="{{ image.height }}" alt="">
+                <div>
+                    <img src="{{ image.uri }}" width="{{ image.width }}" height="{{ image.height }}" alt="">
+                    {% if image.caption %}<div class="image-caption">{{ image.caption }}</div>{% endif %}
+                </div>
             {% endfor %}
         </div>
     {% else %}
@@ -103,7 +109,15 @@
 {% macro render_body(blocks, quote_note_icon_uri="", quote_warning_icon_uri="") -%}
     {% for block in blocks %}
         {% if block.kind == "text" %}
-            <div class="block-text">{{ block.text }}</div>
+            {% if block.style == "heading1" %}
+                <div class="block-heading-1">{{ block.text }}</div>
+            {% elif block.style == "heading2" %}
+                <div class="block-heading-2">{{ block.text }}</div>
+            {% elif block.style == "heading3" %}
+                <div class="block-heading-3">{{ block.text }}</div>
+            {% else %}
+                <div class="block-text">{{ block.text }}</div>
+            {% endif %}
         {% elif block.kind == "badges" %}
             <div class="badge-row">
                 {% for badge in block.badges %}

@@ -178,6 +178,37 @@ def _parse_post(
     )
 
 
+_TEXT_BLOCK_TAGS = frozenset({"blockquote", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ol", "p", "pre", "ul"})
+
+
+def _extract_message_text(node: Tag) -> str:
+    parts: list[str] = []
+
+    def walk(current: Tag | NavigableString | Comment) -> None:
+        if isinstance(current, Comment):
+            return
+        if isinstance(current, NavigableString):
+            parts.append(str(current))
+            return
+        if not isinstance(current, Tag):
+            return
+        name = (current.name or "").lower()
+        if name == "br":
+            parts.append("\n")
+            return
+        is_block = name in _TEXT_BLOCK_TAGS
+        if is_block and parts and not parts[-1].endswith("\n"):
+            parts.append("\n")
+        for child in current.children:
+            walk(child)
+        if is_block and parts and not parts[-1].endswith("\n"):
+            parts.append("\n")
+
+    for child in node.children:
+        walk(child)
+    return "".join(parts)
+
+
 def _post_text(bubble: Tag) -> str | None:
     node = bubble.select_one(".tgme_widget_message_text.js-message_text")
     if node is None:
@@ -185,7 +216,7 @@ def _post_text(bubble: Tag) -> str | None:
             if "js-message_reply_text" not in _class_tokens(candidate):
                 node = candidate
                 break
-    return _clean_text(node.get_text("\n", strip=True)) if node is not None else None
+    return _clean_text(_extract_message_text(node)) if node is not None else None
 
 
 def _parse_media(bubble: Tag) -> list[TelegramMedia]:

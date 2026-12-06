@@ -333,11 +333,16 @@ async def resolve_audio(
                 else ()
             )
             extension = option.extension or _extension_from_url(usable[0]) or "mp3"
+            raw_duration = payload.get("timeLength")
+            duration = 0.0
+            if isinstance(raw_duration, (int, float)) and type(raw_duration) is not bool and raw_duration > 0:
+                duration = float(raw_duration) / 1000.0 if raw_duration > 10000 else float(raw_duration)
             return ResolvedAudio(
                 url=usable[0],
                 backup_urls=backup_urls,
                 quality=option,
                 extension=extension,
+                duration=duration,
             )
     raise ParseException(last_error or "酷狗未返回有效音频地址")
 
