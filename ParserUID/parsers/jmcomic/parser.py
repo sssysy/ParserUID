@@ -244,7 +244,7 @@ class JMComicParser(BaseParser):
 
             send_mode = self.get_config_value("image_send_mode", "pdf")
             download_photos = False
-            page_limit_exceeded = False
+            page_limit_notice: str | None = None
             if send_mode != "ignore":
                 page_count = len(photo_detail)
                 try:
@@ -252,8 +252,8 @@ class JMComicParser(BaseParser):
                 except ValueError:
                     max_page = 50
                 if max_page and page_count > max_page:
-                    extra_info += f"\n当前漫画页数 {page_count}，超过最大页数 {max_page}，跳过下载。"
-                    page_limit_exceeded = True
+                    page_limit_notice = f"当前漫画页数 {page_count}，超过最大页数 {max_page}，跳过下载。"
+                    extra_info += f"\n{page_limit_notice}"
                 else:
                     download_photos = True
 
@@ -269,8 +269,9 @@ class JMComicParser(BaseParser):
                 url=album_url,
             )
 
-            if page_limit_exceeded:
-                raise ParseException("超过最大页数")
+            if page_limit_notice is not None:
+                final_contents.append(self.create_text_content(page_limit_notice))
+                return self.result(final_contents)
 
             if download_photos and send_mode == "pdf":
                 pdf_content = self.create_file_content()

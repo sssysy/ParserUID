@@ -335,10 +335,10 @@ class PixivParser(BaseParser):
                 pdf_content.set_loader(load_ugoira_pdf)
                 contents.append(pdf_content)
             else:
-                image_urls = await self._page_urls(pid)
-                if not image_urls:
+                pdf_urls = await self._page_urls(pid)
+                if not pdf_urls:
                     raise ParseException("Pixiv 未找到插画图片")
-                contents.append(self._create_pdf_content(pid, image_urls))
+                contents.append(self._create_pdf_content(pid, pdf_urls))
         elif illust_type == 2 and ugoira_meta is not None:
             gif = ImageContent()
 
