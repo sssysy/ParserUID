@@ -78,7 +78,8 @@ class NgaRequest:
             )
             text = response.text
             content_type = response.headers.get("X-NGA-CONTENT-TYPE", "")
-            if content_type.lower() == "short-message":
+            # NGA 的 short-message 403 页内嵌 guestJs，不能提前覆盖原文
+            if content_type.lower() == "short-message" and not is_blocked_page(text) and extract_guest_js(text) is None:
                 text = "访客不能直接访问"
             set_cookies = list(response.headers.get_list("Set-Cookie"))
             return NgaResponse(
@@ -87,7 +88,7 @@ class NgaRequest:
                 text=text,
                 set_cookies=set_cookies,
             )
-        except Exception as exc:
+        except (httpx.HTTPError, TimeoutError, UnicodeError) as exc:
             raise ParseException("NGA 请求失败，请稍后重试") from exc
 
     async def get(self, url: str) -> NgaResponse:
@@ -96,7 +97,7 @@ class NgaRequest:
             response = await self._get_once(url)
             if response.status == 200 and not is_blocked_page(response.text):
                 return response
-            if response.status == 403:
+            if response.status == 403 or is_blocked_page(response.text):
                 guest_js = extract_guest_js(response.text)
                 if guest_js:
                     self._dynamic_cookies["guestJs"] = guest_js
