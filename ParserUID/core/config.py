@@ -21,6 +21,37 @@ from .paths import CONFIG_PATH, PLUGIN_NAME
 MAX_CARD_IMAGE_BLOCKS: Final = 9
 
 
+def _music_sign_param_row(key: str = "", value: str = "") -> dict[str, GSC]:
+    return {
+        "key": GsStrConfig(
+            title="参数名",
+            desc="查询参数键名，如 url、jump、key",
+            data=key,
+        ),
+        "value": GsStrConfig(
+            title="参数值",
+            desc="查询参数值，支持占位符：{URL}(音频直链)、{JUMP}(跳转链接)、{SONG}(歌曲名)、{SINGER}(歌手名)、{COVER}(封面链接)",
+            data=value,
+        ),
+    }
+
+
+def _extract_music_sign_params(cfg: GsRepeatGroupConfig) -> dict[str, str]:
+    params: dict[str, str] = {}
+    for row in cfg.data:
+        if "key" not in row or "value" not in row:
+            continue
+        key_cfg = row["key"]
+        val_cfg = row["value"]
+        if not isinstance(key_cfg, GsStrConfig) or not isinstance(val_cfg, GsStrConfig):
+            continue
+        key = key_cfg.data.strip()
+        if not key:
+            continue
+        params[key] = val_cfg.data.strip()
+    return params
+
+
 CONFIG_DEFAULT: dict[str, GSC] = {
     "parse_settings_divider": GsDivider(
         title="解析设置",
@@ -134,22 +165,18 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         data="https://oiapi.net/api/QQMusicJSONArk",
         regex=r"^(|https?://[^\s]+)$",
     ),
-    "music_sign_custom_params": GsRepeatGroupConfig(
-        title="自定义请求参数",
-        desc="向音乐签名 API 发起请求时附加的额外参数，默认为空",
-        data=[],
-        template={
-            "key": GsStrConfig(
-                title="参数名",
-                desc="查询参数键名，如 key",
-                data="",
-            ),
-            "value": GsStrConfig(
-                title="参数值",
-                desc="查询参数对应的值",
-                data="",
-            ),
-        },
+    "music_sign_params": GsRepeatGroupConfig(
+        title="请求参数",
+        desc="向音乐签名 API 发起请求时携带的全部查询参数；参数值支持占位符：{URL}(音频直链)、{JUMP}(跳转链接)、{SONG}(歌曲名)、{SINGER}(歌手名)、{COVER}(封面链接)，替换结果为空时自动跳过该参数",
+        data=[
+            _music_sign_param_row("url", "{URL}"),
+            _music_sign_param_row("jump", "{JUMP}"),
+            _music_sign_param_row("song", "{SONG}"),
+            _music_sign_param_row("singer", "{SINGER}"),
+            _music_sign_param_row("cover", "{COVER}"),
+            _music_sign_param_row("format", "qq"),
+        ],
+        template=_music_sign_param_row(),
     ),
     "cache_settings_divider": GsDivider(
         title="缓存设置",
@@ -174,7 +201,23 @@ CONFIG_DEFAULT: dict[str, GSC] = {
     ),
 }
 
+
+def migrate_legacy_music_sign_params(config: StringConfig) -> bool:
+    """将旧版 music_sign_custom_params 合并到 music_sign_params 并清理旧键。"""
+    if "music_sign_custom_params" not in config.config:
+        return False
+    legacy_cfg = config.config.pop("music_sign_custom_params")
+    target_cfg = config.config["music_sign_params"] if "music_sign_params" in config.config else None
+    if isinstance(legacy_cfg, GsRepeatGroupConfig) and isinstance(target_cfg, GsRepeatGroupConfig):
+        merged = _extract_music_sign_params(target_cfg)
+        merged.update(_extract_music_sign_params(legacy_cfg))
+        target_cfg.data = [_music_sign_param_row(key, value) for key, value in merged.items()]
+    config.sort_config()
+    return True
+
+
 parser_config: Final = StringConfig(PLUGIN_NAME, CONFIG_PATH, CONFIG_DEFAULT)
+migrate_legacy_music_sign_params(parser_config)
 
 
 def max_file_size_bytes() -> int:
@@ -215,21 +258,9 @@ def music_sign_api_url() -> str:
     return cfg.data.strip()
 
 
-def music_sign_custom_params() -> dict[str, str]:
-    """返回音乐签名 API 的自定义查询参数映射，自动忽略空参数名。"""
-    cfg = parser_config.get_config("music_sign_custom_params")
+def music_sign_params() -> dict[str, str]:
+    """返回音乐签名 API 的查询参数模板映射，自动忽略空参数名。"""
+    cfg = parser_config.get_config("music_sign_params")
     if not isinstance(cfg, GsRepeatGroupConfig):
         return {}
-    params: dict[str, str] = {}
-    for row in cfg.data:
-        if "key" not in row or "value" not in row:
-            continue
-        key_cfg = row["key"]
-        val_cfg = row["value"]
-        if not isinstance(key_cfg, GsStrConfig) or not isinstance(val_cfg, GsStrConfig):
-            continue
-        key = key_cfg.data.strip()
-        if not key:
-            continue
-        params[key] = val_cfg.data.strip()
-    return params
+    return _extract_music_sign_params(cfg)

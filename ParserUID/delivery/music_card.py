@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -10,9 +11,11 @@ from msgspec import Struct, field
 
 from gsuid_core.logger import logger
 
-from ..core.config import proxy_url, music_sign_api_url, music_sign_custom_params
+from ..core.config import proxy_url, music_sign_params, music_sign_api_url
 from ..core.models import MusicCardInfo
 from ..core.exceptions import MusicCardException
+
+_PLACEHOLDER_PATTERN = re.compile(r"\{(?:URL|JUMP|SONG|SINGER|COVER)\}")
 
 
 class _CardConfig(Struct, frozen=True):
@@ -56,18 +59,10 @@ async def sign_music_card(info: MusicCardInfo) -> str:
         logger.warning("[Parser·音乐卡片] 音乐签名 API 地址无效")
         raise MusicCardException("音乐签名 API 地址无效")
 
-    params: dict[str, str] = {
-        "url": info.audio_url,
-        "jump": info.source_url,
-        "format": "qq",
-    }
-    if info.title:
-        params["song"] = info.title
-    if info.artist:
-        params["singer"] = info.artist
-    if info.cover_url:
-        params["cover"] = info.cover_url
-    params.update(music_sign_custom_params())
+    params, expected_audio_url, expected_source_url = _render_sign_params(
+        music_sign_params(),
+        info,
+    )
 
     try:
         request_url = httpx.URL(api_url).copy_merge_params(params)
@@ -106,10 +101,40 @@ async def sign_music_card(info: MusicCardInfo) -> str:
     card, signed_json = _extract_signed_card(payload.data, payload.message)
     _validate_card(
         card,
-        expected_audio_url=params["url"],
-        expected_source_url=params["jump"],
+        expected_audio_url=expected_audio_url,
+        expected_source_url=expected_source_url,
     )
     return signed_json
+
+
+def _render_sign_params(
+    raw_params: dict[str, str],
+    info: MusicCardInfo,
+) -> tuple[dict[str, str], str, str]:
+    """渲染请求参数占位符，并返回 (查询参数, 期望播放链接, 期望跳转链接)。"""
+    placeholders: dict[str, str] = {
+        "{URL}": info.audio_url,
+        "{JUMP}": info.source_url,
+        "{SONG}": info.title,
+        "{SINGER}": info.artist,
+        "{COVER}": info.cover_url,
+    }
+    params: dict[str, str] = {}
+    expected_audio_url = info.audio_url
+    expected_source_url = info.source_url
+
+    for key, raw_value in raw_params.items():
+        # 单次正则替换，避免歌曲标题含占位符字面量时发生二次展开。
+        rendered = _PLACEHOLDER_PATTERN.sub(lambda match: placeholders[match.group(0)], raw_value).strip()
+        if not rendered:
+            continue
+        params[key] = rendered
+        if "{URL}" in raw_value:
+            expected_audio_url = rendered
+        if "{JUMP}" in raw_value:
+            expected_source_url = rendered
+
+    return params, expected_audio_url, expected_source_url
 
 
 def _extract_signed_card(raw_data: msgspec.Raw, message: str) -> tuple[_SignedCard, str]:
