@@ -34,6 +34,7 @@ class ParserFieldDefinition:
     hint: str | None = None
     secret: bool = False
     options: tuple[str, ...] = ()
+    builtin: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +79,7 @@ class ParserManifest:
                 type="bool",
                 label="使用代理",
                 default=False,
+                builtin=True,
             ),
         }
         for field_name, raw_field in raw_fields.items():

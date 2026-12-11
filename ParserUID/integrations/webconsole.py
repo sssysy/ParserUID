@@ -70,6 +70,7 @@ class ParserFieldView(TypedDict):
     hint: str | None
     options: list[str]
     secret: bool
+    builtin: bool
     default: ParserFieldValue
     configured: bool | None
 
@@ -166,6 +167,7 @@ def _load_parser_views() -> list[ParserItemView]:
                     "hint": field_def.hint,
                     "options": list(field_def.options),
                     "secret": field_def.secret,
+                    "builtin": field_def.builtin,
                     "default": field_def.default,
                     "configured": is_configured,
                 }

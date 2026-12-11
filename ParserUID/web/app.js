@@ -888,68 +888,73 @@
     return { wrapper, input };
   }
 
+  function createSettingCopy(labelText, hintText, forId) {
+    const copy = createElement("div", "setting-copy");
+    const label = createElement("label", "setting-label", labelText);
+    if (forId) label.htmlFor = forId;
+    copy.append(label);
+    if (hintText) {
+      copy.append(createElement("p", "setting-hint", hintText));
+    }
+    return copy;
+  }
+
   function makePillInput({
     id,
     type = "text",
-    label,
     value,
+    placeholder = "",
     onInput,
     step,
     inputMode,
     ariaLabel,
+    tall = false,
   }) {
-    const wrapper = createElement("div", "pill-field");
+    const wrapper = createElement(
+      "div",
+      `pill-field${tall ? " pill-field--tall" : ""}`,
+    );
     const input = document.createElement("input");
     input.id = id;
     input.type = type;
     input.value = value;
-    input.placeholder = " ";
+    input.placeholder = placeholder;
     input.autocomplete = "off";
     if (step) input.step = step;
     if (inputMode) input.inputMode = inputMode;
     if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
 
-    const syncFloat = () => {
-      wrapper.classList.toggle("has-value", input.value.length > 0);
-    };
-    syncFloat();
-
     input.addEventListener("input", () => {
-      syncFloat();
       onInput(input.value);
     });
 
-    const fieldLabel = createElement("label", "", label);
-    fieldLabel.htmlFor = id;
-    wrapper.append(fieldLabel, input);
-    return { wrapper, input, syncFloat };
+    wrapper.append(input);
+    return { wrapper, input };
   }
 
-  function makePillTextarea({ id, label, value, onInput }) {
+  function makePillTextarea({ id, value, placeholder = "", onInput }) {
     const wrapper = createElement("div", "pill-textarea");
     const textarea = document.createElement("textarea");
     textarea.id = id;
     textarea.value = value;
     textarea.rows = 3;
-    textarea.placeholder = " ";
-
-    const syncFloat = () => {
-      wrapper.classList.toggle("has-value", textarea.value.length > 0);
-    };
-    syncFloat();
+    textarea.placeholder = placeholder;
 
     textarea.addEventListener("input", () => {
-      syncFloat();
       onInput(textarea.value);
     });
 
-    const fieldLabel = createElement("label", "", label);
-    fieldLabel.htmlFor = id;
-    wrapper.append(fieldLabel, textarea);
-    return { wrapper, textarea, syncFloat };
+    wrapper.append(textarea);
+    return { wrapper, textarea };
   }
 
-  function makePillSelect({ id, label, options, value, onChange }) {
+  function makePillSelect({
+    id,
+    options,
+    value,
+    placeholder = "请选择",
+    onChange,
+  }) {
     const wrapper = createElement("div", "pill-select");
     const trigger = createElement("button", "pill-select__trigger");
     trigger.type = "button";
@@ -957,22 +962,20 @@
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-expanded", "false");
 
-    const fieldLabel = createElement("span", "pill-select__label", label);
-    const selectValue = createElement("span", "pill-select__value", value || "");
+    let selectedValue = value || "";
+    const selectValue = createElement(
+      "span",
+      `pill-select__value${selectedValue ? "" : " is-placeholder"}`,
+      selectedValue || placeholder,
+    );
     const arrow = createElement("span", "select-arrow");
     arrow.innerHTML = ICONS.arrowDown;
-    trigger.append(fieldLabel, selectValue, arrow);
+    trigger.append(selectValue, arrow);
 
     const menu = createElement("div", "pill-select__menu");
     menu.setAttribute("role", "listbox");
 
     const focusables = [];
-    let selectedValue = value || "";
-
-    const syncFloat = () => {
-      wrapper.classList.toggle("has-value", Boolean(selectedValue));
-    };
-    syncFloat();
 
     function closeMenu({ restoreFocus = false } = {}) {
       wrapper.classList.remove("is-open");
@@ -1014,7 +1017,7 @@
       option.addEventListener("click", () => {
         selectedValue = optionValue;
         selectValue.textContent = optionValue;
-        syncFloat();
+        selectValue.classList.remove("is-placeholder");
         for (const item of menu.querySelectorAll(".select-option")) {
           item.setAttribute(
             "aria-selected",
@@ -1109,6 +1112,19 @@
     }
   }
 
+  function updateHeaderEnableState(checked, batch) {
+    const stateEl = refs.parserDetail.querySelector("#detail-enable-state");
+    if (!stateEl) return;
+    stateEl.textContent = batch
+      ? checked
+        ? "全部启用"
+        : "启用"
+      : checked
+        ? "已启用"
+        : "已停用";
+    stateEl.classList.toggle("is-enabled", checked);
+  }
+
   /* ========== Tab 1：解析器配置右侧详情 ========== */
   function syncParserDetail(forceRebuild = false) {
     refs.parserDetail.setAttribute("aria-busy", "false");
@@ -1139,11 +1155,13 @@
       }
       diffSelectedChips(state.parserSelectedChipsEl, targets);
       const enabledInput = refs.parserDetail.querySelector("#parser-enabled");
+      const allEnabled = targets.every((item) => getDraft(item).enabled);
       if (enabledInput) {
-        enabledInput.checked = targets.every((item) => getDraft(item).enabled);
+        enabledInput.checked = allEnabled;
       }
-      renderParserRegularFields(
-        refs.parserDetail.querySelector(".js-regular-fields"),
+      updateHeaderEnableState(allEnabled, true);
+      renderParserFieldSections(
+        refs.parserDetail.querySelector(".js-parser-sections"),
         targets,
         true,
       );
@@ -1165,12 +1183,16 @@
 
     const parser = targets[0];
     const draft = getDraft(parser);
-    const secretFields = batch
-      ? []
-      : parser.fields.filter((field) => field.secret);
     const enabledChecked = batch
       ? targets.every((item) => getDraft(item).enabled)
       : draft.enabled;
+    const enableLabelText = batch
+      ? enabledChecked
+        ? "全部启用"
+        : "启用"
+      : enabledChecked
+        ? "已启用"
+        : "已停用";
 
     refs.parserDetail.innerHTML = `
       <div class="detail-shell is-entering">
@@ -1193,62 +1215,35 @@
                   : escapeHtml(parser.name)
               }</p>
             </div>
-            ${
-              batch
-                ? ""
-                : `<span class="status-chip ${
-                    draft.enabled ? "status-chip--enabled" : ""
-                  }" id="detail-status-chip">
-                    ${draft.enabled ? "已启用" : "已停用"}
-                  </span>`
-            }
-          </div>
-
-          <div class="enabled-row">
-            <label class="enabled-copy" for="parser-enabled">
-              <strong>启用解析器</strong>
-              <span>关闭后不再处理该平台的链接。</span>
+            <label
+              class="header-enable-toggle"
+              for="parser-enabled"
+              title="${batch ? "批量启用或停用所选解析器" : "启用或停用该解析器"}"
+            >
+              <span
+                class="header-enable-state ${enabledChecked ? "is-enabled" : ""}"
+                id="detail-enable-state"
+              >${enableLabelText}</span>
+              <span class="switch">
+                <input
+                  id="parser-enabled"
+                  type="checkbox"
+                  ${enabledChecked ? "checked" : ""}
+                  aria-label="${
+                    batch
+                      ? "批量启用解析器"
+                      : `启用 ${escapeHtml(parser.display_name)}`
+                  }"
+                />
+                <span class="switch-track"></span>
+              </span>
             </label>
-            <span class="switch">
-              <input
-                id="parser-enabled"
-                type="checkbox"
-                ${enabledChecked ? "checked" : ""}
-                aria-label="${
-                  batch
-                    ? "批量启用解析器"
-                    : `启用 ${escapeHtml(parser.display_name)}`
-                }"
-              />
-              <span class="switch-track"></span>
-            </span>
           </div>
         </header>
 
         <div class="detail-body">
           ${batch ? '<div class="selected-chips js-parser-selected-chips"></div>' : ""}
-          <section class="field-section">
-            <header class="field-section__header">
-              <h2>${batch ? "共同解析偏好" : "解析偏好"}</h2>
-              <p>${
-                batch
-                  ? "仅展示所有已选解析器共有的非敏感配置项。"
-                  : "控制媒体输出和平台行为。"
-              }</p>
-            </header>
-            <div class="js-regular-fields"></div>
-          </section>
-          ${
-            secretFields.length
-              ? `<section class="field-section">
-                  <header class="field-section__header">
-                    <h2>访问凭证</h2>
-                    <p>默认遮罩显示，可点击眼睛查看或直接编辑。</p>
-                  </header>
-                  <div class="js-secret-fields"></div>
-                </section>`
-              : ""
-          }
+          <div class="js-parser-sections"></div>
         </div>
       </div>`;
 
@@ -1278,18 +1273,11 @@
       state.parserSelectedChipsEl = null;
     }
 
-    renderParserRegularFields(
-      refs.parserDetail.querySelector(".js-regular-fields"),
+    renderParserFieldSections(
+      refs.parserDetail.querySelector(".js-parser-sections"),
       targets,
       batch,
     );
-
-    const secretContainer = refs.parserDetail.querySelector(".js-secret-fields");
-    if (secretContainer) {
-      for (const field of secretFields) {
-        secretContainer.append(renderSecretField(field, draft, parser));
-      }
-    }
 
     const enabled = refs.parserDetail.querySelector("#parser-enabled");
     if (enabled) {
@@ -1299,103 +1287,119 @@
           getDraft(item).enabled = enabled.checked;
           patchParserRow(item.name);
         }
-        const statusChip = refs.parserDetail.querySelector("#detail-status-chip");
-        if (statusChip) {
-          statusChip.textContent = enabled.checked ? "已启用" : "已停用";
-          statusChip.classList.toggle("status-chip--enabled", enabled.checked);
-        }
+        updateHeaderEnableState(enabled.checked, activeTargets.length >= 2);
         refreshGlobalSaveState();
       });
     }
   }
 
-  function renderParserRegularFields(container, targets, batch) {
+  function renderParserFieldSections(container, targets, batch) {
     if (!container) return;
+    state.secretMetaUpdaters = [];
     container.replaceChildren();
-    const regularFields = batch
-      ? computeCommonFields(targets)
-      : targets[0].fields.filter((field) => !field.secret);
-    if (batch && !regularFields.length) {
+
+    const allFields = batch ? computeCommonFields(targets) : targets[0].fields;
+    const commonFields = allFields.filter((field) => Boolean(field.builtin));
+    const platformRegular = allFields.filter(
+      (field) => !field.builtin && !field.secret,
+    );
+    const platformSecret = batch
+      ? []
+      : allFields.filter((field) => !field.builtin && field.secret);
+    const platformFields = [...platformRegular, ...platformSecret];
+
+    if (!commonFields.length && !platformFields.length) {
       container.append(
         createElement(
           "p",
-          "field-support",
-          "当前所选解析器暂无其他共同非敏感配置项，可直接在上方批量切换启停。",
+          "setting-hint",
+          batch
+            ? "当前所选解析器暂无其他共同非敏感配置项，可直接在右上角批量切换启停。"
+            : "该解析器暂无可配置项。",
         ),
       );
       return;
     }
+
     const idPrefix = batch ? "batch" : targets[0].name;
-    for (const field of regularFields) {
-      const values = targets.map((item) => getDraft(item).values[field.key]);
-      const mixed =
-        batch && new Set(values.map((val) => valueKey(val))).size > 1;
-      const currentValue = mixed
-        ? field.type === "bool"
-          ? false
-          : field.type === "list"
-            ? []
-            : ""
-        : values[0];
-      const onUpdate = (nextValue) => {
-        const activeTargets = selectedParsers();
-        for (const item of activeTargets) {
-          getDraft(item).values[field.key] = cloneValue(nextValue);
-          patchParserRow(item.name);
+    const singleParser = targets[0];
+    const singleDraft = getDraft(singleParser);
+
+    const appendSection = (title, fields) => {
+      if (!fields.length) return;
+      const section = createElement("section", "field-section");
+      const header = createElement("header", "field-section__header");
+      header.append(createElement("h2", "", title));
+      section.append(header);
+
+      for (const field of fields) {
+        if (!batch && field.secret) {
+          section.append(renderSecretField(field, singleDraft, singleParser));
+          continue;
         }
-        refreshGlobalSaveState();
-      };
-      container.append(
-        field.type === "bool"
-          ? renderBooleanField(field, currentValue, onUpdate, idPrefix)
-          : renderInputField(field, currentValue, onUpdate, idPrefix),
-      );
-    }
+        const values = targets.map((item) => getDraft(item).values[field.key]);
+        const mixed =
+          batch && new Set(values.map((val) => valueKey(val))).size > 1;
+        const currentValue = mixed
+          ? field.type === "bool"
+            ? false
+            : field.type === "list"
+              ? []
+              : ""
+          : values[0];
+        const onUpdate = (nextValue) => {
+          const activeTargets = selectedParsers();
+          for (const item of activeTargets) {
+            getDraft(item).values[field.key] = cloneValue(nextValue);
+            patchParserRow(item.name);
+          }
+          refreshGlobalSaveState();
+        };
+        section.append(
+          field.type === "bool"
+            ? renderBooleanField(field, currentValue, onUpdate, idPrefix)
+            : renderInputField(field, currentValue, onUpdate, idPrefix, mixed),
+        );
+      }
+      container.append(section);
+    };
+
+    appendSection("通用配置", commonFields);
+    appendSection(batch ? "共同平台配置" : "平台配置", platformFields);
   }
 
   function renderBooleanField(field, value, onUpdate, idPrefix) {
     const id = `field-${idPrefix}-${field.key}`.replace(/[^a-zA-Z0-9_-]/g, "-");
     const row = createElement("div", "setting-row setting-row--switch");
-    const copy = createElement("div", "setting-copy");
-    const label = createElement("label", "setting-label", field.label);
-    label.htmlFor = id;
-    copy.append(label);
-    if (field.hint) {
-      copy.append(createElement("p", "setting-hint", field.hint));
-    }
+    const copy = createSettingCopy(field.label, field.hint, id);
     const control = createSwitch(Boolean(value), onUpdate, field.label);
     control.input.id = id;
     row.append(copy, control.wrapper);
     return row;
   }
 
-  function renderInputField(field, value, onUpdate, idPrefix) {
+  function renderInputField(field, value, onUpdate, idPrefix, mixed = false) {
     const id = `field-${idPrefix}-${field.key}`.replace(/[^a-zA-Z0-9_-]/g, "-");
-    const row = createElement("div", "setting-row");
-    const control = createElement("div", "setting-control");
+    const copy = createSettingCopy(field.label, field.hint, id);
 
-    if (field.type === "select") {
-      control.append(
-        makePillSelect({
-          id,
-          label: field.label,
-          options: field.options || [],
-          value: String(value ?? ""),
-          onChange: onUpdate,
-        }).wrapper,
-      );
-    } else if (field.type === "text" || field.type === "list") {
+    if (field.type === "text" || field.type === "list") {
+      const row = createElement("div", "setting-row setting-row--stack");
       const textValue =
         field.type === "list"
           ? Array.isArray(value)
             ? value.join("\n")
             : ""
           : String(value ?? "");
+      const control = createElement("div", "setting-control");
       control.append(
         makePillTextarea({
           id,
-          label: field.label,
           value: textValue,
+          placeholder: mixed
+            ? "多项不同"
+            : field.type === "list"
+              ? "每行填写一项"
+              : "未填写",
           onInput: (nextValue) => {
             onUpdate(
               field.type === "list"
@@ -1408,25 +1412,47 @@
           },
         }).wrapper,
       );
-    } else {
-      const isNumber = field.type === "int" || field.type === "float";
-      control.append(
-        makePillInput({
-          id,
-          type: isNumber ? "number" : "text",
-          label: field.label,
-          value: String(value ?? ""),
-          step:
-            field.type === "int" ? "1" : field.type === "float" ? "any" : "",
-          onInput: onUpdate,
-        }).wrapper,
-      );
+      row.append(copy, control);
+      return row;
     }
 
-    row.append(control);
-    if (field.hint) {
-      row.append(createElement("p", "field-support", field.hint));
+    const row = createElement("div", "setting-row setting-row--inline");
+    if (field.type === "select") {
+      const control = createElement(
+        "div",
+        "setting-control setting-control--select",
+      );
+      control.append(
+        makePillSelect({
+          id,
+          options: field.options || [],
+          value: String(value ?? ""),
+          placeholder: mixed ? "多项不同" : "请选择",
+          onChange: onUpdate,
+        }).wrapper,
+      );
+      row.append(copy, control);
+      return row;
     }
+
+    const isNumber = field.type === "int" || field.type === "float";
+    const control = createElement(
+      "div",
+      `setting-control ${
+        isNumber ? "setting-control--number" : "setting-control--text"
+      }`,
+    );
+    control.append(
+      makePillInput({
+        id,
+        type: isNumber ? "number" : "text",
+        value: String(value ?? ""),
+        placeholder: mixed ? "多项不同" : "未填写",
+        step: field.type === "int" ? "1" : field.type === "float" ? "any" : "",
+        onInput: onUpdate,
+      }).wrapper,
+    );
+    row.append(copy, control);
     return row;
   }
 
@@ -1435,10 +1461,9 @@
       /[^a-zA-Z0-9_-]/g,
       "-",
     );
-    const row = createElement("div", "setting-row");
-    const control = createElement("div", "setting-control password-control");
-
-    const stateText = createElement("p", "field-meta__hint");
+    const row = createElement("div", "setting-row setting-row--stack");
+    const head = createElement("div", "setting-row__head");
+    const headActions = createElement("div", "setting-row__head-actions");
     const clearWrap = createElement("span", "reveal-inline");
     const clearBtn = createElement(
       "button",
@@ -1446,12 +1471,15 @@
     );
     clearBtn.type = "button";
     clearWrap.append(clearBtn);
+    headActions.append(clearWrap);
+    head.append(createSettingCopy(field.label, field.hint, id), headActions);
 
+    const control = createElement("div", "setting-control password-control");
     const pill = makePillInput({
       id,
       type: "password",
-      label: field.label,
       value: String(draft.values[field.key] ?? ""),
+      tall: true,
       onInput: (value) => {
         draft.values[field.key] = value;
         if (value && draft.clearedSecrets.has(field.key)) {
@@ -1467,11 +1495,11 @@
       const isCleared = draft.clearedSecrets.has(field.key);
       const canClear =
         isCleared || Boolean(field.configured) || Boolean(draft.values[field.key]);
-      stateText.textContent = isCleared
-        ? "保存后将清除该凭证。"
+      pill.input.placeholder = isCleared
+        ? "保存后将清除该凭证"
         : field.configured
-          ? "已配置。可查看、编辑或清除。"
-          : "尚未配置。可直接输入凭证。";
+          ? "已配置，可直接编辑"
+          : "尚未配置，可直接输入凭证";
       clearBtn.textContent = isCleared ? "取消清除" : "清除";
       clearBtn.tabIndex = canClear ? 0 : -1;
       clearWrap.classList.toggle("is-visible", canClear);
@@ -1504,19 +1532,13 @@
         draft.values[field.key] = "";
         pill.input.value = "";
       }
-      pill.syncFloat();
       syncSecretMeta();
       patchParserRow(parser.name);
       refreshGlobalSaveState();
     });
 
     control.append(pill.wrapper, visibility);
-    const meta = createElement("div", "field-meta");
-    meta.append(stateText, clearWrap);
-    row.append(control, meta);
-    if (field.hint) {
-      row.append(createElement("p", "field-support", field.hint));
-    }
+    row.append(head, control);
     return row;
   }
 
@@ -1605,10 +1627,11 @@
     const pill = makePillInput({
       id: `access-${idPrefix}-${scope}-${kind}`,
       type: "text",
-      label: itemLabel,
       value: "",
+      placeholder: `输入${itemLabel}`,
       inputMode: "text",
       ariaLabel: `添加到${scopeLabel}${isWhite ? "白" : "黑"}名单的${itemLabel}`,
+      tall: true,
       onInput: () => {},
     });
     const addBtn = createElement("button", "filled-button", "添加");
@@ -1751,7 +1774,6 @@
         patchAccessRow(parser.name);
       }
       pill.input.value = "";
-      pill.syncFloat();
       diffChips(true);
       syncAccessEmptyWarn();
       refreshGlobalSaveState();
