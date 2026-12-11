@@ -12,7 +12,7 @@ import httpx
 import msgspec
 
 from ..base import BaseParser, handle
-from .cards import link_text, poll_text
+from .cards import poll_text
 from .media import tweet_contents, first_cover_url, description_contents
 from .models import (
     XTweet,
@@ -373,8 +373,6 @@ class XParser(BaseParser):
         desc_lines = description_contents(tweet, translation=translation)
         if tweet.poll is not None:
             desc_lines.append(poll_text(tweet.poll))
-        elif tweet.card is not None and bool(self.get_config_value("include_link_card", "true").lower() == "true"):
-            desc_lines.append(link_text(tweet.card))
 
         repost = await self._build_repost_card(tweet)
         video_media = next(
@@ -399,7 +397,6 @@ class XParser(BaseParser):
         )
 
         contents = self._contents(tweet, translation=translation)
-        if bool(self.get_config_value("include_quoted_media", "false").lower() == "true"):
-            if tweet.quoted is not None:
-                contents.extend(self._contents(tweet.quoted))
+        if tweet.quoted is not None:
+            contents.extend(self._contents(tweet.quoted))
         return self.result(contents)

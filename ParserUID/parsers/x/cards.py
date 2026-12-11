@@ -1,8 +1,8 @@
-"""X 投票与外链卡片格式化工具。"""
+"""X 投票格式化工具。"""
 
 from __future__ import annotations
 
-from .models import XPoll, XLinkCard
+from .models import XPoll
 
 
 def poll_text(poll: XPoll) -> str:
@@ -18,15 +18,4 @@ def poll_text(poll: XPoll) -> str:
         lines.append("已结束")
     elif poll.close_at:
         lines.append(f"截止 {poll.close_at}")
-    return "\n".join(lines)
-
-
-def link_text(card: XLinkCard) -> str:
-    """将外链卡片格式化为文字摘要。"""
-    lines = [f"链接卡片：{card.title}"]
-    if card.site_name:
-        lines.append(f"站点：{card.site_name}")
-    if card.description:
-        lines.append(card.description)
-    lines.append(card.url)
     return "\n".join(lines)

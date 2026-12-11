@@ -131,7 +131,6 @@ class BilibiliParser(BaseParser):
     API_DYNAMIC: ClassVar[str] = "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail"
     API_OPUS: ClassVar[str] = "https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail"
     ARTICLE_CARD_API: ClassVar[str] = "https://api.bilibili.com/x/article/view"
-    DANMAKU_API: ClassVar[str] = "https://api.bilibili.com/x/v1/dm/list.so?oid={cid}"
     WBI_CACHE_TTL_SECONDS: ClassVar[float] = 6 * 3600.0
     RETRYABLE_STATUSES: ClassVar[frozenset[int]] = frozenset({403, 404, 408, 425, 429, *range(500, 600)})
     BLOCKED_PCDN_DOMAINS: ClassVar[tuple[str, ...]] = (
@@ -468,11 +467,6 @@ class BilibiliParser(BaseParser):
         if page_index > 0:
             url += f"?p={page_index + 1}"
         metrics = info.stat.metrics
-        extra_info: str | None = None
-        if self.config.get_bool("danmaku", True):
-            danmaku = await self._fetch_hot_danmaku(cid)
-            if danmaku:
-                extra_info = "热门弹幕 · " + "  ".join(danmaku)
         comments = await self._fetch_comments(info.aid)
         await self.send_info(
             card_type="video",
@@ -481,7 +475,6 @@ class BilibiliParser(BaseParser):
             cover_url=cover,
             text=info.desc,
             url=url,
-            extra_info=extra_info,
             metrics=metrics,
             comments=comments,
             video_duration=format_seconds(pages_duration) if pages_duration > 0 else None,
@@ -1132,31 +1125,6 @@ class BilibiliParser(BaseParser):
             self._set_cookies()
             await asyncio.to_thread(save_credential, self._credential_file, credential)
         logger.info(f"[Parser·哔哩哔哩] 登录凭证已保存 | mid={credential.mid}")
-
-    async def _fetch_hot_danmaku(self, cid: int) -> list[str]:
-        """获取高频弹幕；失败只影响卡片附加信息，不阻断解析。"""
-        if not cid:
-            return []
-        try:
-            raw = await self._get_bytes(
-                self.DANMAKU_API.format(cid=cid),
-                error="获取弹幕失败",
-            )
-        except ParseException:
-            return []
-        import xml.etree.ElementTree as ET
-
-        try:
-            root = ET.fromstring(raw)
-        except ET.ParseError:
-            return []
-        counts: dict[str, int] = {}
-        for node in root.findall(".//d"):
-            text = (node.text or "").strip()
-            if not text or len(text) > 60:
-                continue
-            counts[text] = counts.get(text, 0) + 1
-        return [text for text, _ in sorted(counts.items(), key=lambda item: item[1], reverse=True)[:5]]
 
     def _build_author(
         self,

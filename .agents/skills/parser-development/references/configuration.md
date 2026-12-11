@@ -9,13 +9,7 @@
   "schema_version": 1,
   "name": "example",
   "display_name": "示例平台",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
       "label": "Cookie",
@@ -33,7 +27,12 @@
 }
 ```
 
-支持字段类型：`bool`、`int`、`float`、`string`、`text`、`select`、`list`（`list` 默认值必须为 `list[str]`）。注册中心加载前严格校验 `schema_version == 1`、`default_enabled is False`、字段类型与默认值，无效则拒绝该解析器。
+支持字段类型：`bool`、`int`、`float`、`string`、`text`、`select`、`list`（`list` 默认值必须为 `list[str]`）。注册中心加载前严格校验 `schema_version == 1`、字段类型与默认值，无效则拒绝该解析器。
+
+**插件自动托管字段**：
+- 启用状态（`default_enabled` / `enabled`）固定由插件统一托管且默认关闭（`false`）；
+- 代理开关（`use_proxy`，`bool`，默认 `false`，标签 `"使用代理"`）由插件自动注入到每个解析器 `fields` 首位；
+- 解析器 `config.json` **不需要也不应该**声明 `default_enabled`、`enabled` 或 `fields.use_proxy`；若自行声明，插件将记录警告日志并忽略，以插件定义为准。
 
 ## 用户配置（`data/ParserUID/parser_config/<name>.json`）
 
@@ -58,7 +57,7 @@
 ```
 
 约束：
-- 所有解析器 `default_enabled` 必须为 `false`，默认关闭；已有用户配置中的 `enabled` 不得被默认值覆盖。
+- 所有解析器默认关闭（由插件统一管理，无需写 `default_enabled`）；已有用户配置中的 `enabled` 不得被默认值覆盖。
 - 用户值只写 `data/ParserUID/parser_config/<name>.json`，不得写回源码目录，也不得另设第二个启用开关。
 
 ## 读取配置

@@ -7,6 +7,8 @@ from typing import Literal, TypeAlias
 from pathlib import Path
 from dataclasses import field, dataclass
 
+from gsuid_core.logger import logger
+
 from ..core.paths import PARSER_CONFIG_DIR
 from ..core.exceptions import ParserConfigException
 
@@ -59,9 +61,11 @@ class ParserManifest:
         if not isinstance(display_name, str) or not display_name.strip():
             raise ParserConfigException("display_name 必须是非空字符串")
 
-        default_enabled = data.get("default_enabled")
-        if default_enabled is not False:
-            raise ParserConfigException("所有解析器的 default_enabled 必须为 false")
+        for reserved_key in ("default_enabled", "enabled"):
+            if reserved_key in data:
+                logger.warning(
+                    f"[Parser·配置] 忽略解析器自定义 {reserved_key}，以插件默认值 false 为准 | name={name}",
+                )
 
         raw_fields = data.get("fields")
         if raw_fields is None:
@@ -69,10 +73,21 @@ class ParserManifest:
         if not isinstance(raw_fields, dict):
             raise ParserConfigException("fields 必须是字典")
 
-        parsed_fields: dict[str, ParserFieldDefinition] = {}
+        parsed_fields: dict[str, ParserFieldDefinition] = {
+            "use_proxy": ParserFieldDefinition(
+                type="bool",
+                label="使用代理",
+                default=False,
+            ),
+        }
         for field_name, raw_field in raw_fields.items():
             if not isinstance(field_name, str) or not field_name.strip():
                 raise ParserConfigException("字段名必须是非空字符串")
+            if field_name in ("enabled", "use_proxy"):
+                logger.warning(
+                    f"[Parser·配置] 忽略解析器自定义保留字段，以插件定义为准 | name={name} | field={field_name}",
+                )
+                continue
             if not isinstance(raw_field, dict):
                 raise ParserConfigException(f"字段 {field_name} 定义必须是字典")
             parsed_fields[field_name] = _parse_field_definition(field_name, raw_field)

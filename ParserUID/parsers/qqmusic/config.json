@@ -2,17 +2,10 @@
   "schema_version": 1,
   "name": "qqmusic",
   "display_name": "QQ音乐",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
-      "label": "手动 Cookie",
-      "hint": "选填；扫码登录会保存到 data/ParserUID/cookies/qqmusic_credential.json",
+      "label": "Cookie",
       "secret": true,
       "default": ""
     },

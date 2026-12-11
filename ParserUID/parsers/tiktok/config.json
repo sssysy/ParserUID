@@ -2,17 +2,10 @@
   "schema_version": 1,
   "name": "tiktok",
   "display_name": "TikTok",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
       "label": "Cookie",
-      "hint": "选填；支持 Cookie 字符串或 Netscape cookies.txt，敏感字段不会回显",
       "secret": true,
       "default": ""
     },

@@ -2,17 +2,10 @@
   "schema_version": 1,
   "name": "pixiv",
   "display_name": "Pixiv",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
       "label": "Cookie",
-      "hint": "可选；Pixiv API 可选填写网页 Cookie",
       "secret": true,
       "default": ""
     },
@@ -30,7 +23,7 @@
       "type": "int",
       "label": "漫画最大页数",
       "hint": "超过限制时只发送封面，0 为不限制",
-      "default": 30
+      "default": 50
     }
   }
 }

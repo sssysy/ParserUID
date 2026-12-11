@@ -172,7 +172,6 @@ class GitHubParser(BaseParser):
                 number=int(thread_match.group("num")),
                 kind=thread_match.group("kind"),
                 source_url=final_url,
-                include_timeline=self.config.get_bool("include_timeline", True),
                 max_timeline_items=self.config.get_int("max_timeline_items", 10),
             )
         elif release_match is not None or searched.group("releases") is not None:

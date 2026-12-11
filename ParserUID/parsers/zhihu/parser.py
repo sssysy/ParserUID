@@ -377,17 +377,15 @@ class ZhihuParser(BaseParser):
         bodies, text = await self._content(question.detail, url, "question")
         comments = await self._load_comments(f"questions/{question_id}", url)
         author = self._author(question.author)
-        first_answer: Answer | None = None
+        first_answer = await self._first_answer(question_id)
         answer_blocks: list[dict[str, object]] = []
         answer_text = ""
-        if bool(self.get_config_value("question_first_answer", "true").lower() == "true"):
-            first_answer = await self._first_answer(question_id)
-            if first_answer is not None:
-                answer_blocks, answer_text = await self._content(
-                    first_answer.content,
-                    f"https://www.zhihu.com/question/{question_id}/answer/{first_answer.id}",
-                    "answer",
-                )
+        if first_answer is not None:
+            answer_blocks, answer_text = await self._content(
+                first_answer.content,
+                f"https://www.zhihu.com/question/{question_id}/answer/{first_answer.id}",
+                "answer",
+            )
         metrics = _metrics(
             ("回答", question.answer_count),
             ("关注", question.follower_count),

@@ -102,7 +102,7 @@ class CoolapkParser(BaseParser):
         logger.info(f"[Parser·酷安] 解析完成 | feed_id={feed_id} | images={len(image_urls)} | comments={len(comments)}")
 
         contents: list[ContentItem] = []
-        if text and self.config.get_bool("show_body_text", True):
+        if text:
             contents.append(TextContent(text))
         contents.extend(
             self.create_image_contents(

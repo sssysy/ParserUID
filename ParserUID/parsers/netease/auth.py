@@ -135,6 +135,24 @@ async def poll_qr_login(
     return QrState.EXPIRED, "二维码登录超时"
 
 
+def parse_cookie_header(raw: str) -> dict[str, str]:
+    """解析手动填写的 Cookie 请求头并补齐基础设备字段。"""
+    values: dict[str, str] = {}
+    for part in raw.split(";"):
+        name, separator, value = part.partition("=")
+        key = name.strip()
+        val = value.strip()
+        if separator and key and val:
+            values[key] = val
+    if not values:
+        return {}
+    values.setdefault("os", "pc")
+    device_id = values.get("deviceId") or values.get("sDeviceId") or random_device_id()
+    values.setdefault("deviceId", device_id)
+    values.setdefault("sDeviceId", values["deviceId"])
+    return values
+
+
 def _extract_cookie(
     headers: list[str],
     *,

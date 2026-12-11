@@ -243,6 +243,7 @@ class TelegramParser(BaseParser):
         metrics = self._metrics(post)
         cover_url = self._cover_url(post)
         repost = self._repost(post)
+        extra_info = self._extra(post)
         video = next(
             (item for item in post.sendable_media if item.kind == "video"),
             None,
@@ -256,6 +257,7 @@ class TelegramParser(BaseParser):
                 text=text,
                 timestamp=post.timestamp,
                 url=self._post_url(post),
+                extra_info=extra_info,
                 metrics=metrics,
                 repost=repost,
                 video_duration=(self._format_duration(video.duration) if video.duration > 0 else None),
@@ -269,6 +271,7 @@ class TelegramParser(BaseParser):
             text=text,
             timestamp=post.timestamp,
             url=self._post_url(post),
+            extra_info=extra_info,
             metrics=metrics,
             repost=repost,
             blocks=self._image_blocks(post),
@@ -303,10 +306,7 @@ class TelegramParser(BaseParser):
             if post.forwarded.url:
                 forward_line += f"\n{post.forwarded.url}"
             sections.append(forward_line)
-        if post.preview is not None and _checked_bool(
-            self.get_config_value("include_link_preview", "true"),
-            True,
-        ):
+        if post.preview is not None:
             preview_lines = [f"链接预览：{post.preview.title or post.preview.site_name or '链接'}"]
             preview_description = _short(post.preview.description)
             if preview_description:
@@ -314,16 +314,13 @@ class TelegramParser(BaseParser):
             if post.preview.url:
                 preview_lines.append(post.preview.url)
             sections.append("\n".join(line for line in preview_lines if line))
-        if post.poll is not None and _checked_bool(self.get_config_value("include_poll", "true"), True):
+        if post.poll is not None:
             poll_lines = [f"投票：{post.poll.question}"]
             poll_lines.extend(f"{option.name} {option.percent}%" for option in post.poll.options)
             if post.poll.votes:
                 poll_lines.append(f"票数：{post.poll.votes}")
             sections.append("\n".join(poll_lines))
-        if post.buttons and _checked_bool(
-            self.get_config_value("include_buttons", "true"),
-            True,
-        ):
+        if post.buttons:
             button_lines = ["按钮："]
             button_lines.extend(
                 f"{button.title}：{button.url}" if button.url else button.title for button in post.buttons

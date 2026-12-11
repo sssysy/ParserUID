@@ -570,7 +570,6 @@ def _try_parse_react_issue(
     source_url: str,
     official_og: str,
     page_og: str | None,
-    include_timeline: bool,
     max_timeline_items: int,
 ) -> GitHubCardPayload | None:
     script = soup.find("script", attrs={"data-target": "react-app.embeddedData"})
@@ -598,57 +597,52 @@ def _try_parse_react_issue(
 
     collector = _AssetCollector()
     timeline: list[GitHubTimelineItem] = []
-    total_count = 0
-    if include_timeline:
-        cap = max(1, max_timeline_items)
-        op_name, op_avatar_key = _actor_info(issue.author, collector)
-        op_blocks, op_image_keys, op_trunc = _html_to_blocks_and_images(
-            issue.bodyHTML,
-            issue.body,
-            base_url=source_url,
-            max_chars=750,
-            collector=collector,
+    cap = max(1, max_timeline_items)
+    op_name, op_avatar_key = _actor_info(issue.author, collector)
+    op_blocks, op_image_keys, op_trunc = _html_to_blocks_and_images(
+        issue.bodyHTML,
+        issue.body,
+        base_url=source_url,
+        max_chars=750,
+        collector=collector,
+    )
+    if not op_blocks and not op_image_keys:
+        op_blocks = (GitHubTextBlock(text="（未填写正文）", style="paragraph"),)
+    op_assoc = AUTHOR_ASSOC_MAP.get(issue.authorAssociation.upper(), "")
+    op_badges = ("Author", op_assoc) if (op_assoc and op_assoc != "Author") else ("Author",)
+    timeline.append(
+        GitHubTimelineComment(
+            author_name=op_name or "GitHub User",
+            avatar_key=op_avatar_key,
+            timestamp=_format_iso_date(issue.createdAt),
+            blocks=op_blocks,
+            image_keys=op_image_keys,
+            role_badges=op_badges,
+            reactions=_issue_reactions(issue.reactionGroups),
+            is_author=True,
+            truncated=op_trunc,
         )
-        if not op_blocks and not op_image_keys:
-            op_blocks = (GitHubTextBlock(text="（未填写正文）", style="paragraph"),)
-        op_assoc = AUTHOR_ASSOC_MAP.get(issue.authorAssociation.upper(), "")
-        op_badges = ("Author", op_assoc) if (op_assoc and op_assoc != "Author") else ("Author",)
-        timeline.append(
-            GitHubTimelineComment(
-                author_name=op_name or "GitHub User",
-                avatar_key=op_avatar_key,
-                timestamp=_format_iso_date(issue.createdAt),
-                blocks=op_blocks,
-                image_keys=op_image_keys,
-                role_badges=op_badges,
-                reactions=_issue_reactions(issue.reactionGroups),
-                is_author=True,
-                truncated=op_trunc,
-            )
-        )
-        total_count = 1
+    )
+    total_count = 1
 
-        edges = issue.timelineItems.edges or issue.backTimelineItems.edges
-        for edge in edges:
-            if edge.node is None:
-                continue
-            if len(timeline) < cap:
-                entry = _issue_node_to_entry(edge.node, base_url=source_url, collector=collector)
-                if entry is not None:
-                    timeline.append(entry)
-                    total_count += 1
-            elif _is_supported_issue_node(edge.node):
+    edges = issue.timelineItems.edges or issue.backTimelineItems.edges
+    for edge in edges:
+        if edge.node is None:
+            continue
+        if len(timeline) < cap:
+            entry = _issue_node_to_entry(edge.node, base_url=source_url, collector=collector)
+            if entry is not None:
+                timeline.append(entry)
                 total_count += 1
-    else:
-        cap = 0
+        elif _is_supported_issue_node(edge.node):
+            total_count += 1
 
-    meta_items = (f"{owner}/{repo}", f"{total_count} 条动态") if include_timeline else (f"{owner}/{repo}",)
     view = GitHubCardView(
         og_key="og",
         section_title=f"Issue #{number}",
         state_label=state_label,
         state_tone=state_tone,
-        meta_items=meta_items,
+        meta_items=(f"{owner}/{repo}", f"{total_count} 条动态"),
         labels=tuple(labels[:6]),
         timeline=tuple(timeline),
     )
@@ -660,7 +654,7 @@ def _try_parse_react_issue(
         view=view,
         assets=collector.assets(),
         view_name="thread",
-        fade_bottom=bool(cap > 0 and total_count > cap),
+        fade_bottom=total_count > cap,
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
     )
@@ -828,7 +822,6 @@ def parse_thread_html(
     number: int,
     kind: str,
     source_url: str,
-    include_timeline: bool = True,
     max_timeline_items: int = 10,
 ) -> GitHubCardPayload:
     """解析 Issue 或 Pull Request 页面（自动兼容 React JSON 与经典 DOM）。"""
@@ -844,7 +837,6 @@ def parse_thread_html(
         source_url=source_url,
         official_og=official_og,
         page_og=page_og,
-        include_timeline=include_timeline,
         max_timeline_items=max_timeline_items,
     )
     if react_payload is not None:
@@ -862,79 +854,75 @@ def parse_thread_html(
     collector = _AssetCollector()
     timeline: list[GitHubTimelineItem] = []
     total_count = 0
-    if include_timeline:
-        first_comment = True
-        cap = max(1, max_timeline_items)
-        for item in soup.select(".TimelineItem"):
-            comment_box = item.select_one(".timeline-comment")
-            if isinstance(comment_box, Tag):
-                total_count += 1
-                if len(timeline) >= cap:
-                    first_comment = False
-                    continue
-                author_el = comment_box.select_one(".author")
-                time_el = comment_box.select_one("relative-time")
-                body_el = comment_box.select_one(".comment-body")
-                avatar_el = item.select_one("img.avatar, img.avatar-user")
-                avatar_raw = _attr_str(avatar_el, "src") if isinstance(avatar_el, Tag) else ""
-                avatar_key = collector.register_avatar(avatar_raw)
-
-                badges: list[str] = []
-                for badge_el in comment_box.select(".timeline-comment-header .Label, .timeline-comment-label"):
-                    badge_text = badge_el.get_text(strip=True)
-                    if badge_text and badge_text not in badges:
-                        badges.append(badge_text)
-                if first_comment and "Author" not in badges:
-                    badges.insert(0, "Author")
-
-                blocks: tuple[GitHubBlock, ...] = ()
-                image_keys: tuple[str, ...] = ()
-                truncated = False
-                if isinstance(body_el, Tag):
-                    blocks, truncated = _extract_markdown_blocks(
-                        body_el,
-                        max_chars=750 if first_comment else 560,
-                        max_table_rows=6,
-                        compact=True,
-                    )
-                    image_keys = _extract_comment_image_keys(body_el, source_url, collector)
-                if first_comment and not blocks and not image_keys:
-                    empty_note = "（未填写 PR 描述）" if kind == "pull" else "（未填写正文）"
-                    blocks = (GitHubTextBlock(text=empty_note, style="paragraph"),)
-
-                timeline.append(
-                    GitHubTimelineComment(
-                        author_name=author_el.get_text(strip=True) if isinstance(author_el, Tag) else "GitHub User",
-                        avatar_key=avatar_key,
-                        timestamp=_format_iso_date(_attr_str(time_el, "datetime")) if isinstance(time_el, Tag) else "",
-                        blocks=blocks,
-                        image_keys=image_keys,
-                        role_badges=tuple(badges[:2]),
-                        reactions=_extract_pr_reactions(comment_box),
-                        is_author=first_comment,
-                        truncated=truncated,
-                    )
-                )
+    first_comment = True
+    cap = max(1, max_timeline_items)
+    for item in soup.select(".TimelineItem"):
+        comment_box = item.select_one(".timeline-comment")
+        if isinstance(comment_box, Tag):
+            total_count += 1
+            if len(timeline) >= cap:
                 first_comment = False
                 continue
+            author_el = comment_box.select_one(".author")
+            time_el = comment_box.select_one("relative-time")
+            body_el = comment_box.select_one(".comment-body")
+            avatar_el = item.select_one("img.avatar, img.avatar-user")
+            avatar_raw = _attr_str(avatar_el, "src") if isinstance(avatar_el, Tag) else ""
+            avatar_key = collector.register_avatar(avatar_raw)
 
-            event_collector = collector if len(timeline) < cap else None
-            event = _parse_classic_timeline_event(item, event_collector)
-            if event is not None:
-                total_count += 1
-                if len(timeline) < cap:
-                    timeline.append(event)
-    else:
-        cap = 0
+            badges: list[str] = []
+            for badge_el in comment_box.select(".timeline-comment-header .Label, .timeline-comment-label"):
+                badge_text = badge_el.get_text(strip=True)
+                if badge_text and badge_text not in badges:
+                    badges.append(badge_text)
+            if first_comment and "Author" not in badges:
+                badges.insert(0, "Author")
+
+            blocks: tuple[GitHubBlock, ...] = ()
+            image_keys: tuple[str, ...] = ()
+            truncated = False
+            if isinstance(body_el, Tag):
+                blocks, truncated = _extract_markdown_blocks(
+                    body_el,
+                    max_chars=750 if first_comment else 560,
+                    max_table_rows=6,
+                    compact=True,
+                )
+                image_keys = _extract_comment_image_keys(body_el, source_url, collector)
+            if first_comment and not blocks and not image_keys:
+                empty_note = "（未填写 PR 描述）" if kind == "pull" else "（未填写正文）"
+                blocks = (GitHubTextBlock(text=empty_note, style="paragraph"),)
+
+            timeline.append(
+                GitHubTimelineComment(
+                    author_name=author_el.get_text(strip=True) if isinstance(author_el, Tag) else "GitHub User",
+                    avatar_key=avatar_key,
+                    timestamp=_format_iso_date(_attr_str(time_el, "datetime")) if isinstance(time_el, Tag) else "",
+                    blocks=blocks,
+                    image_keys=image_keys,
+                    role_badges=tuple(badges[:2]),
+                    reactions=_extract_pr_reactions(comment_box),
+                    is_author=first_comment,
+                    truncated=truncated,
+                )
+            )
+            first_comment = False
+            continue
+
+        event_collector = collector if len(timeline) < cap else None
+        event = _parse_classic_timeline_event(item, event_collector)
+        if event is not None:
+            total_count += 1
+            if len(timeline) < cap:
+                timeline.append(event)
 
     prefix = "Pull Request" if kind == "pull" else "Issue"
-    meta_items = (f"{owner}/{repo}", f"{total_count} 条动态") if include_timeline else (f"{owner}/{repo}",)
     view = GitHubCardView(
         og_key="og",
         section_title=f"{prefix} #{number}",
         state_label=state_label,
         state_tone=state_tone,
-        meta_items=meta_items,
+        meta_items=(f"{owner}/{repo}", f"{total_count} 条动态"),
         branch_base=branch_base,
         branch_head=branch_head,
         labels=_extract_pr_labels(soup),
@@ -948,7 +936,7 @@ def parse_thread_html(
         view=view,
         assets=collector.assets(),
         view_name="thread",
-        fade_bottom=bool(cap > 0 and total_count > cap),
+        fade_bottom=total_count > cap,
         author_name=owner,
         text_summary=_extract_meta_desc(soup),
     )

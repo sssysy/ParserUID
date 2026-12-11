@@ -27,7 +27,7 @@ description: >
 ```text
 <name>/
 ├── __init__.py       # 必须：导出 PARSER，可选注册平台专属 SV 命令（严禁建字面 init.py）
-├── config.json       # 必须：默认值与字段声明（default_enabled 必须为 false）
+├── config.json       # 必须：默认值与专属字段声明（启用与代理开关由插件自动注入，勿自写）
 ├── parser.py         # 必须：BaseParser 子类与 @handle 入口
 ├── models.py         # 推荐：平台响应 msgspec.Struct / dataclass 模型
 ├── logo.png          # 可选：平台图标（由注册表注入 logo_path）

@@ -2,24 +2,22 @@
   "schema_version": 1,
   "name": "kuaishou",
   "display_name": "快手",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
       "label": "Cookie",
-      "hint": "选填，用于访问受限内容",
+      "hint": "用于访问受限内容",
       "secret": true,
       "default": ""
     },
-    "max_comments": {
+    "include_comments": {
+      "type": "bool",
+      "label": "卡片显示评论",
+      "default": true
+    },
+    "comment_limit": {
       "type": "int",
-      "label": "最大评论数量",
-      "hint": "设为 0 时不请求评论",
+      "label": "评论数量",
       "default": 5
     }
   }

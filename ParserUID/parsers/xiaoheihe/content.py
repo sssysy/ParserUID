@@ -170,9 +170,9 @@ def normalize_media_url(value: str) -> str:
     return value
 
 
-def normalize_image_url(value: str, *, original: bool) -> str:
+def normalize_image_url(value: str) -> str:
     value = normalize_media_url(value)
-    if value and original and "imageMogr2" in value:
+    if value and "imageMogr2" in value:
         value = value.split("?", 1)[0]
     return value
 
@@ -204,7 +204,7 @@ class PostContent:
     description: str | None = None
 
 
-def build_post_content(link: dict, *, original_image: bool) -> PostContent:
+def build_post_content(link: dict) -> PostContent:
     raw_segments = parse_body_segments(link.get("text"))
     segments: list[Segment] = []
     images: list[str] = []
@@ -217,13 +217,13 @@ def build_post_content(link: dict, *, original_image: bool) -> PostContent:
             body_parts.append(value)
             continue
         if kind == "live":
-            image = normalize_image_url(value, original=original_image)
+            image = normalize_image_url(value)
             video = normalize_media_url(extra)
             if image and video:
                 segments.append(("live", image, video))
                 lives.append((video, image))
             continue
-        image = normalize_image_url(value, original=original_image)
+        image = normalize_image_url(value)
         key = dedup_key(image)
         if not image or key in seen_images:
             continue

@@ -13,7 +13,13 @@ from collections.abc import Mapping
 import httpx
 import msgspec
 
-from .auth import load_credential, random_device_id, load_public_key_state, save_public_key_state
+from .auth import (
+    load_credential,
+    random_device_id,
+    parse_cookie_header,
+    load_public_key_state,
+    save_public_key_state,
+)
 from .crypto import (
     XeapiPublicKey,
     eapi_form,
@@ -141,9 +147,10 @@ class DeviceContext:
 class NeteaseClient:
     """持有网易云 Cookie、XEAPI 会话和动态公钥。"""
 
-    def __init__(self, client: httpx.AsyncClient) -> None:
+    def __init__(self, client: httpx.AsyncClient, *, cookie_header: str = "") -> None:
         self.client = client
-        self.cookie = load_credential()
+        manual_cookie = parse_cookie_header(cookie_header) if cookie_header.strip() else {}
+        self.cookie = manual_cookie or load_credential()
         self._public_key: XeapiPublicKey | None = xeapi_public_key_from_values(load_public_key_state())
         self._session_id = ""
         self._session_key: bytes | None = None

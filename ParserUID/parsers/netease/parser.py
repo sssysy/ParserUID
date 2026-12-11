@@ -48,7 +48,7 @@ class NeteaseParser(BaseParser):
 
     async def _parse_song_id(self, song_id: str) -> DeliveryPlan:
         client = await self.get_client()
-        netease = NeteaseClient(client)
+        netease = NeteaseClient(client, cookie_header=self.get_config_value("cookie"))
         song = await fetch_song(netease, song_id)
         preferred = self._quality_preference()
         audio = await resolve_audio(netease, song_id, preferred)

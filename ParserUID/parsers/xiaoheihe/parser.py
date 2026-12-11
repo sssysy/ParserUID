@@ -81,10 +81,7 @@ class XiaoheiheParser(BaseParser):
         link = raw_link if isinstance(raw_link, dict) else {}
         if not link:
             raise ParseException("小黑盒帖子内容为空")
-        content = build_post_content(
-            link,
-            original_image=bool(self.get_config_value("use_original_image", "true").lower() == "true"),
-        )
+        content = build_post_content(link)
         return await self._finish_post(content, link_id)
 
     @handle(
@@ -114,48 +111,24 @@ class XiaoheiheParser(BaseParser):
 
     async def _finish_post(self, content: PostContent, link_id: str) -> Sequence[ContentItem]:
         url = f"https://www.xiaoheihe.cn/app/bbs/link/{link_id}"
-        show_text = bool(self.get_config_value("show_body_text", "true").lower() == "true")
-        mixed = self.get_config_value("mixed_layout", "true").lower() == "true"
         contents: list[ContentItem] = []
-        if mixed:
-            for kind, value, extra in content.segments:
-                if kind == "text":
-                    if show_text:
-                        contents.append(TextContent(value))
-                elif kind == "live":
-                    contents.append(
-                        self.create_live_photo_content(
-                            extra,
-                            value,
-                            cover=None,
-                            headers=self.headers,
-                            proxy=self.proxy,
-                        )
+        for kind, value, extra in content.segments:
+            if kind == "text":
+                contents.append(TextContent(value))
+            elif kind == "live":
+                contents.append(
+                    self.create_live_photo_content(
+                        extra,
+                        value,
+                        cover=None,
+                        headers=self.headers,
+                        proxy=self.proxy,
                     )
-                else:
-                    contents.extend(self.create_image_contents([value], headers=self.headers, proxy=self.proxy))
-            if content.video_url:
-                contents.append(self._video_content(content.video_url))
-        else:
-            for kind, value, extra in content.segments:
-                if kind == "image":
-                    contents.extend(self.create_image_contents([value], headers=self.headers, proxy=self.proxy))
-                elif kind == "live":
-                    contents.append(
-                        self.create_live_photo_content(
-                            extra,
-                            value,
-                            cover=None,
-                            headers=self.headers,
-                            proxy=self.proxy,
-                        )
-                    )
-            if content.video_url:
-                contents.append(self._video_content(content.video_url))
-            if show_text:
-                for kind, value, _ in content.segments:
-                    if kind == "text":
-                        contents.append(TextContent(value))
+                )
+            else:
+                contents.extend(self.create_image_contents([value], headers=self.headers, proxy=self.proxy))
+        if content.video_url:
+            contents.append(self._video_content(content.video_url))
         cover = (
             content.video_cover
             or next(iter(content.image_urls), None)
@@ -197,12 +170,11 @@ class XiaoheiheParser(BaseParser):
         return self.result(contents)
 
     async def _finish_game(self, content: GameContent, url: str) -> DeliveryPlan:
-        show_text = bool(self.get_config_value("show_body_text", "true").lower() == "true")
         contents: list[ContentItem] = []
         contents.extend(self.create_image_contents(content.image_urls, headers=self.headers, proxy=self.proxy))
         for video_url, cover in content.video_urls:
             contents.append(self._video_content(video_url))
-        if show_text and content.description:
+        if content.description:
             contents.append(TextContent(content.description))
         info: list[str] = []
         if content.image_urls:

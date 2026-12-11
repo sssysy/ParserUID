@@ -8,7 +8,7 @@
 - [ ] `__init__.py` 导出 `PARSER`（未新建字面 `init.py`），导入期与 `__init__` 不发起网络请求或启动长任务。
 - [ ] 未通过修改 `parsers/__init__.py`、`core/registry.py`、`core/runtime.py` 或全局 `core/config.py` 接入平台。
 - [ ] `@handle(keyword, pattern)` 的关键词全局唯一，正则匹配明确 host/path，不抢占其他平台。
-- [ ] `config.json` 合法、`default_enabled` 为 `false`，敏感字段标记 `secret: true`。
+- [ ] `config.json` 合法、不自写 `default_enabled` / `enabled` / `fields.use_proxy`（由插件自动注入），敏感字段标记 `secret: true`。
 
 ## 解析、卡片与媒体
 

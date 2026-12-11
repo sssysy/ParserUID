@@ -437,7 +437,7 @@ class WeiboParser(BaseParser):
         return self.result(contents)
 
     async def _build_repost_card(self, status: WeiboStatus) -> PreviewCard | None:
-        if status.retweeted is None or not bool(self.get_config_value("include_reposts", "true").lower() == "true"):
+        if status.retweeted is None:
             return None
         retweeted = status.retweeted
         retweet_text = clean_status_text(retweeted.html_text, retweeted.raw_text)
@@ -482,9 +482,8 @@ class WeiboParser(BaseParser):
                     fallback_urls=status.video.fallback_urls,
                 )
             )
-        if self.get_config_value("include_reposts", "true").lower() == "true":
-            if status.retweeted is not None:
-                contents.extend(self._status_contents(status.retweeted))
+        if status.retweeted is not None:
+            contents.extend(self._status_contents(status.retweeted))
         return contents
 
     @staticmethod

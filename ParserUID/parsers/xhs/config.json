@@ -2,13 +2,7 @@
   "schema_version": 1,
   "name": "xhs",
   "display_name": "小红书",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    },
     "cookie": {
       "type": "text",
       "label": "Cookie",

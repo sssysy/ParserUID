@@ -2,14 +2,7 @@
   "schema_version": 1,
   "name": "github",
   "display_name": "GitHub",
-  "default_enabled": false,
   "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "hint": "国内网络环境建议开启以稳定访问 GitHub",
-      "default": false
-    },
     "append_readme": {
       "type": "bool",
       "label": "仓库卡片渲染 README",
@@ -21,12 +14,6 @@
       "label": "README 最大字符数",
       "hint": "超出上限将在底部渐隐截断",
       "default": 1800
-    },
-    "include_timeline": {
-      "type": "bool",
-      "label": "Issue / PR 展示讨论与时间线",
-      "hint": "展示首楼、评论、Commit 引用、Review 与合并/关闭状态",
-      "default": true
     },
     "max_timeline_items": {
       "type": "int",

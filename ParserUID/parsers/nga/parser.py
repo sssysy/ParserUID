@@ -257,8 +257,6 @@ class NGAParser(BaseParser):
         source_url = f"https://{searched.group(0)}"
         req = await self._get_nga_request()
         tid, pid = req.parse_identifiers(source_url)
-        if not bool(self.get_config_value("include_floor", "true").lower() == "true"):
-            pid = None
         url = req.canonical_url(tid, pid)
         response = await req.get(url)
         post = parse_post_html(response.text, page_url=url, pid=pid)
@@ -266,20 +264,12 @@ class NGAParser(BaseParser):
             raise ParseException("NGA 页面未找到正文内容")
 
         contents: list[ContentItem] = []
-        show_text = bool(self.get_config_value("show_body_text", "true").lower() == "true")
-        mixed_layout = bool(self.get_config_value("mixed_layout", "true").lower() == "true")
         image_urls = [value for kind, value in post.segments if kind == "image"]
-        text_parts = [value for kind, value in post.segments if kind == "text"]
-        if mixed_layout:
-            for kind, value in post.segments:
-                if kind == "image":
-                    contents.extend(self._build_image_contents([value]))
-                elif show_text:
-                    contents.append(TextContent(value))
-        else:
-            contents.extend(self._build_image_contents(image_urls))
-            if show_text and text_parts:
-                contents.append(TextContent("\n\n".join(text_parts)))
+        for kind, value in post.segments:
+            if kind == "image":
+                contents.extend(self._build_image_contents([value]))
+            else:
+                contents.append(TextContent(value))
 
         author = (
             self.create_author(
@@ -310,7 +300,7 @@ class NGAParser(BaseParser):
             card_type="common",
             author=author,
             cover=cover_path,
-            text="" if show_text else (post.body_text or ""),
+            text="",
             url=url,
             extra_info=extra_info,
             blocks=blocks,

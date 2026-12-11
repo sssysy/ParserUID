@@ -2,12 +2,5 @@
   "schema_version": 1,
   "name": "kuwo",
   "display_name": "酷我音乐",
-  "default_enabled": false,
-  "fields": {
-    "use_proxy": {
-      "type": "bool",
-      "label": "使用代理",
-      "default": false
-    }
-  }
+  "fields": {}
 }

@@ -34,7 +34,7 @@
 
 ### 2.2 单解析器配置与黑白名单（`ParserUID/parsers/config.py`）
 
-- **源码模板**：各解析器包内 `config.json`（`ParserManifest`），`schema_version` 固定 `1`，`default_enabled` 强制 `false`，支持字段类型 `bool` / `int` / `float` / `string` / `text` / `select` / `list`。
+- **源码模板**：各解析器包内 `config.json`（`ParserManifest`），`schema_version` 固定 `1`，支持字段类型 `bool` / `int` / `float` / `string` / `text` / `select` / `list`。启用开关（默认关闭）与 `use_proxy` 字段由插件统一自动注入；若解析器自行定义 `default_enabled`、`enabled` 或 `fields.use_proxy`，将记录警告日志并忽略，以插件为准。
 - **用户数据**：`data/ParserUID/parser_config/<name>.json`（`ParserItemConfig`），存储 `enabled`、`values` 以及该解析器独立的群聊/私聊名单：
   - `whitelist_enabled`、`whitelist`、`blacklist`
   - `private_whitelist_enabled`、`private_whitelist`、`private_blacklist`

@@ -160,8 +160,9 @@ class KuaiShouParser(BaseParser):
         return url
 
     async def _fetch_comments(self, photo_id: str) -> list[Comment]:
-        max_comments_cfg = self.get_config_value("max_comments", "5")
-        limit = int(max_comments_cfg) if max_comments_cfg.isdigit() else 5
+        if not self.config.get_bool("include_comments", True):
+            return []
+        limit = max(0, min(self.config.get_int("comment_limit", 5), 20))
         if limit <= 0 or not photo_id:
             return []
 
