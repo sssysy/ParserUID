@@ -880,10 +880,6 @@ svg {
   align-items: center;
 }
 
-.back-button {
-  display: none;
-}
-
 .icon-button {
   display: inline-grid;
   width: 38px;
@@ -915,6 +911,10 @@ svg {
 .icon-button svg {
   width: 20px;
   height: 20px;
+}
+
+.back-button {
+  display: none;
 }
 
 .detail-heading {
