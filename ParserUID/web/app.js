@@ -383,7 +383,8 @@
     const common = [];
     for (const field of firstFields) {
       let matchedAll = true;
-      let resolvedHint = field.hint || "";
+      const baseHint = (field.hint || "").trim();
+      let sameHint = Boolean(baseHint);
       for (let index = 1; index < targets.length; index += 1) {
         const candidate = targets[index].fields.find(
           (item) =>
@@ -406,14 +407,14 @@
             break;
           }
         }
-        if (!resolvedHint && candidate.hint) {
-          resolvedHint = candidate.hint;
+        if (sameHint && (candidate.hint || "").trim() !== baseHint) {
+          sameHint = false;
         }
       }
       if (matchedAll) {
         common.push({
           ...field,
-          hint: resolvedHint || null,
+          hint: sameHint ? baseHint : null,
         });
       }
     }
