@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, Protocol, runtime_checkable
 from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
@@ -18,6 +18,7 @@ from gsuid_core.segment import MessageSegment
 
 from .models import (
     DeliveryPlan,
+    DeliveryEntry,
     DeliveryStage,
     RenderCardItem,
     DeliveryOutcome,
@@ -183,6 +184,68 @@ def validate_contents(contents: Sequence[ContentItem]) -> None:
             raise TypeError("媒体内容必须提供 path()")
 
 
+@runtime_checkable
+class _EventCarrier(Protocol):
+    ev: Event
+
+
+def _resolve_origin_msg_id(bot: Bot, ev: Event | None) -> str | None:
+    if ev is not None:
+        return ev.msg_id.strip() or None
+    if isinstance(bot, _EventCarrier):
+        return bot.ev.msg_id.strip() or None
+    return None
+
+
+def _extract_sent_message_id(receipt: Sequence[str] | None) -> str | None:
+    if not receipt:
+        return None
+    for item in receipt:
+        stripped = item.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _attach_preview_reply(
+    segment: Message,
+    reply_msg_id: str | None,
+    *,
+    enabled: bool,
+) -> Message | list[Message]:
+    if not enabled or not reply_msg_id or segment.type not in {"image", "text"}:
+        return segment
+    return [Message(type="reply", data=reply_msg_id), segment]
+
+
+def _entry_has_render_card(entry: DeliveryEntry) -> bool:
+    if isinstance(entry, RenderCardItem):
+        return True
+    if isinstance(entry, AlternativeGroup):
+        return any(isinstance(candidate, RenderCardItem) for candidate in entry.candidates)
+    return False
+
+
+def _has_more_render_cards(
+    plan: DeliveryPlan,
+    stage_index: int,
+    entry_index: int,
+    capabilities: AdapterCapabilities,
+    *,
+    extra_candidates: Sequence[SingleDeliveryItem] = (),
+) -> bool:
+    if any(isinstance(candidate, RenderCardItem) for candidate in extra_candidates):
+        return True
+    current_stage = plan.stages[stage_index]
+    if any(_entry_has_render_card(entry) for entry in current_stage.entries[entry_index + 1 :]):
+        return True
+    for next_stage in plan.stages[stage_index + 1 :]:
+        if next_stage.entries and _stage_enabled(next_stage, capabilities):
+            if any(_entry_has_render_card(entry) for entry in next_stage.entries):
+                return True
+    return False
+
+
 async def _send_raw(bot: Bot, payload: Message | list[Message]) -> bool:
     # 适配器发送降级边界：记录异常类型避免中断后续阶段收尾。
     try:
@@ -191,6 +254,23 @@ async def _send_raw(bot: Bot, payload: Message | list[Message]) -> bool:
         logger.error(f"[Parser·发送] 消息发送失败 | error_type={type(exc).__name__}")
         return False
     return True
+
+
+async def _send_preview_raw(
+    bot: Bot,
+    payload: Message | list[Message],
+    *,
+    wait_recall: bool = False,
+) -> tuple[bool, str | None]:
+    # 适配器发送降级边界：仅多张预览链式引用时请求回执，减少无谓等待。
+    try:
+        receipt = await bot.send(payload, wait_recall=True) if wait_recall else await bot.send(payload)
+    except Exception as exc:
+        logger.error(f"[Parser·发送] 消息发送失败 | error_type={type(exc).__name__}")
+        return False, None
+    if not wait_recall:
+        return True, None
+    return True, _extract_sent_message_id(receipt)
 
 
 async def send_image_bytes_or_path(bot: Bot, image: Path | bytes) -> bool:
@@ -352,11 +432,13 @@ async def execute_delivery_plan(
     if caps.forward_threshold < 0:
         raise ValueError("合并转发阈值不能为负数")
     summary = derive_plan_summary(plan)
+    origin_msg_id = _resolve_origin_msg_id(bot, ev)
+    next_preview_reply_id = origin_msg_id
     delivered_tags: set[str] = set()
     all_failures: list[str] = []
     any_sent = False
 
-    for stage in plan.stages:
+    for stage_index, stage in enumerate(plan.stages):
         if not stage.entries or not _stage_enabled(stage, caps):
             continue
 
@@ -429,9 +511,10 @@ async def execute_delivery_plan(
             extra_tags: tuple[str, ...] = (),
             fallback_extra_tags: tuple[str, ...] = (),
             suppress_failures: bool = False,
+            has_more_preview_cards: bool = False,
         ) -> tuple[bool, tuple[str, ...]]:
             """尝试执行单个投递项，返回 (是否已投递或已入队, 产生的失败提示)。"""
-            nonlocal any_sent, pending_count, pending_split_text
+            nonlocal any_sent, next_preview_reply_id, pending_count, pending_split_text
             if await should_skip_now(item.skip_if_delivered):
                 return False, ()
 
@@ -463,9 +546,18 @@ async def execute_delivery_plan(
                 tags_to_add = (*item.tags, *extra_tags) if rendered_as_image else fallback_extra_tags
                 if item.merge_policy == "never":
                     await flush_pending()
-                    if await _send_raw(bot, segment):
+                    payload = _attach_preview_reply(
+                        segment,
+                        next_preview_reply_id,
+                        enabled=caps.reply_render_preview,
+                    )
+                    wait_recall = caps.reply_render_preview and has_more_preview_cards
+                    ok, sent_msg_id = await _send_preview_raw(bot, payload, wait_recall=wait_recall)
+                    if ok:
                         any_sent = True
                         delivered_tags.update(tags_to_add)
+                        if wait_recall:
+                            next_preview_reply_id = sent_msg_id or origin_msg_id
                         return True, ()
                     return False, ()
                 if item.merge_policy == "always":
@@ -476,8 +568,18 @@ async def execute_delivery_plan(
                             delivered_tags.update(tags_to_add)
                             return True, ()
                         return False, ()
-                    if await _send_raw(bot, MessageSegment.text(build_text_fallback(summary, 1))):
+                    fallback_segment = MessageSegment.text(build_text_fallback(summary, 1))
+                    payload = _attach_preview_reply(
+                        fallback_segment,
+                        next_preview_reply_id,
+                        enabled=caps.reply_render_preview,
+                    )
+                    wait_recall = caps.reply_render_preview and has_more_preview_cards
+                    ok, sent_msg_id = await _send_preview_raw(bot, payload, wait_recall=wait_recall)
+                    if ok:
                         any_sent = True
+                        if wait_recall:
+                            next_preview_reply_id = sent_msg_id or origin_msg_id
                         return True, ()
                     return False, ()
                 pending_segments.append(segment)
@@ -533,19 +635,27 @@ async def execute_delivery_plan(
             pending_notices.extend(built.notices)
             return True, built.failures
 
-        for entry in stage.entries:
+        for entry_index, entry in enumerate(stage.entries):
             if await should_skip_now(entry.skip_if_delivered):
                 continue
             if isinstance(entry, AlternativeGroup):
                 group_succeeded = False
                 last_failures: tuple[str, ...] = ()
-                for candidate in entry.candidates:
+                for cand_index, candidate in enumerate(entry.candidates):
                     extra = (entry.group_id, *(f"{entry.group_id}:{tag}" for tag in candidate.tags))
+                    extra_candidates = () if entry.stop_on_success else entry.candidates[cand_index + 1 :]
                     ok, cand_failures = await deliver_single(
                         candidate,
                         extra_tags=extra,
                         fallback_extra_tags=(entry.group_id,),
                         suppress_failures=entry.stop_on_success,
+                        has_more_preview_cards=_has_more_render_cards(
+                            plan,
+                            stage_index,
+                            entry_index,
+                            caps,
+                            extra_candidates=extra_candidates,
+                        ),
                     )
                     if cand_failures:
                         last_failures = cand_failures
@@ -557,7 +667,10 @@ async def execute_delivery_plan(
                     stage_failures.extend(last_failures)
                 continue
 
-            await deliver_single(entry)
+            await deliver_single(
+                entry,
+                has_more_preview_cards=_has_more_render_cards(plan, stage_index, entry_index, caps),
+            )
 
         await flush_pending()
         if stage_failures:

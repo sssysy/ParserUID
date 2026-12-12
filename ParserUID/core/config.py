@@ -124,6 +124,11 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         desc="关闭后将不发送预览卡片 (独立开关，不影响解析结果发送)",
         data=True,
     ),
+    "reply_render_preview": GsBoolConfig(
+        title="预览卡片引用原消息",
+        desc="开启后，首张预览卡片引用触发解析的原消息，多张预览卡片依次引用上一张（依赖适配器支持，如 OneBotUID；合并转发时不附带）",
+        data=False,
+    ),
     "compress_large_render": GsBoolConfig(
         title="预览图过大进行压缩",
         desc="开启后，渲染图超过 2 MB 时转换为 JPEG",

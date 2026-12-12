@@ -27,6 +27,7 @@ class AdapterCapabilities:
     max_video_duration_seconds: float
     max_audio_duration_seconds: float
     skin_pack: str
+    reply_render_preview: bool = False
 
 
 def resolve_capabilities(ev: Event | None = None) -> AdapterCapabilities:
@@ -44,4 +45,5 @@ def resolve_capabilities(ev: Event | None = None) -> AdapterCapabilities:
         max_video_duration_seconds=float(max(1, int(parser_config.get_config("max_video_duration_minutes").data)) * 60),
         max_audio_duration_seconds=float(max(1, int(parser_config.get_config("max_audio_duration_minutes").data)) * 60),
         skin_pack=default_skin_pack(),
+        reply_render_preview=bool(parser_config.get_config("reply_render_preview").data),
     )

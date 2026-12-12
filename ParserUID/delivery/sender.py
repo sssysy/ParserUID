@@ -117,6 +117,7 @@ async def send_parse_result(
         max_video_duration_seconds=base_caps.max_video_duration_seconds,
         max_audio_duration_seconds=base_caps.max_audio_duration_seconds,
         skin_pack=base_caps.skin_pack,
+        reply_render_preview=base_caps.reply_render_preview,
     )
     plan = DeliveryPlan(
         stages=(
