@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://www.python.org/" target="_blank"><img src="https://img.shields.io/badge/Python-3.12+-blue" alt="Python 3.12+"></a>
-  <a href="https://github.com/Genshin-bots/gsuid_core" target="_blank"><img src="https://img.shields.io/badge/gsuid_core-0.12.2+-orange" alt="gsuid_core 0.11.2+"></a>
+  <a href="https://github.com/Genshin-bots/gsuid_core" target="_blank"><img src="https://img.shields.io/badge/gsuid_core-0.12.5+-orange" alt="gsuid_core 0.12.5+"></a>
 </p>
 
 <div align="center">

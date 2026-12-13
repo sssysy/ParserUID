@@ -2,7 +2,7 @@
 
 ## 1. 路径集中定义与解析器发现（`core/paths.py` + `core/registry.py`）
 
-- **路径常量（`ParserUID/core/paths.py`）**：集中定义插件源码静态目录（`ICON_PATH`、`WEB_DIR`、`BUILTIN_PARSERS_DIR`、`BUILTIN_SKINS_DIR`）以及 `data/ParserUID/` 下全部运行期目录与文件（`CONFIG_PATH`、`RENDER_SETTINGS_PATH`、`PARSER_CONFIG_DIR`、`COOKIES_DIR`、`ADDONS_DIR`、`THIRDPARTY_PARSERS_DIR`、`THIRDPARTY_SKINS_DIR`、`DOWNLOAD_CACHE_DIR`、`DOWNLOAD_TEMP_DIR`、`RENDER_CACHE_DIR`、`HELP_ICON_CACHE_DIR`）。
+- **路径常量（`ParserUID/core/paths.py`）**：集中定义插件源码静态目录（`ICON_PATH`、`WEB_DIR`、`BUILTIN_PARSERS_DIR`、`BUILTIN_SKINS_DIR`）以及 `data/ParserUID/` 下全部运行期目录与文件（`CONFIG_PATH`、`RENDER_SETTINGS_PATH`、`PARSER_CONFIG_DIR`、`COOKIES_DIR`、`ADDONS_DIR`、`THIRDPARTY_PARSERS_DIR`、`THIRDPARTY_SKINS_DIR`、`THIRDPARTY_FONTS_DIR`、`DOWNLOAD_CACHE_DIR`、`DOWNLOAD_TEMP_DIR`、`RENDER_CACHE_DIR`、`HELP_ICON_CACHE_DIR`）。
 - **公共清单扫描（`ParserUID/core/registry.py`）**：对外提供 `iter_parser_dirs()`、`scan_parser_manifests()`、`scan_parser_manifest_entries()`，供状态面板、黑白名单命令、Web 控制台与帮助聚合统一复用。
 
 启动与热重载时执行 `load_registry()`：

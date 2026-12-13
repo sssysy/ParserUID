@@ -20,7 +20,7 @@ def register_backup_hints() -> None:
         return
 
     register_backup_path(PLUGIN_NAME, COOKIES_DIR, "user_data", "平台登录凭证")
-    register_backup_path(PLUGIN_NAME, ADDONS_DIR, "user_data", "第三方解析器与皮肤包")
+    register_backup_path(PLUGIN_NAME, ADDONS_DIR, "user_data", "第三方解析器、皮肤包与自定义字体")
     register_backup_path(PLUGIN_NAME, PARSER_CONFIG_DIR, "config", "各平台解析器配置文件", default_selected=True)
     register_backup_path(PLUGIN_NAME, CONFIG_PATH, "config", "ParserUID 全局配置", default_selected=True)
     register_backup_path(PLUGIN_NAME, RENDER_SETTINGS_PATH, "config", "Web 控制台已选皮肤设置", default_selected=True)

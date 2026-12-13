@@ -11,7 +11,7 @@ import importlib
 import threading
 import importlib.util
 from types import ModuleType
-from typing import TYPE_CHECKING, Final, Literal
+from typing import Final, Literal
 from pathlib import Path
 from dataclasses import dataclass
 from collections.abc import Mapping, Callable, Awaitable
@@ -62,9 +62,6 @@ from ..core.config import parser_config
 from ..core.exceptions import DownloadException
 from ..media.downloader import download_image
 
-if TYPE_CHECKING:
-    import pytakumi
-
 CARD_WIDTH: Final = 620
 CARD_OUTPUT_WIDTH: Final = 1000
 VIDEO_WIDTH: Final = 1000
@@ -90,26 +87,17 @@ class _ResolvedTemplate:
     profile: ResolvedRenderProfile
 
 
-def configure_render_fonts(
-    fonts: list[tuple[str, bytes]],
-    families: tuple[str, ...],
-) -> None:
-    """启动时注册自定义字体，并记录 CSS 优先使用的字体栈。"""
+def configure_render_fonts(families: tuple[str, ...]) -> None:
+    """记录当前已向框架注册的自定义字体栈。"""
     global _configured_families
-    _configured_families = families
-    if not fonts:
-        return
-    from gsuid_core.utils.html_render import _ensure_renderer
-
-    _ensure_renderer(extra_fonts=[(data, name) for name, data in fonts], force=True)
+    _configured_families = tuple(name.strip() for name in families if name.strip())
 
 
-def _render_font_stack() -> list[str]:
-    stack = list(_configured_families)
-    for name in ("MiSans", "Twemoji Mozilla"):
-        if name not in stack:
-            stack.append(name)
-    return stack
+def _inject_style_rule(html: str, rule: str) -> str:
+    closing = html.lower().rfind("</style>")
+    if closing < 0:
+        return f"<style>{rule}</style>{html}"
+    return f"{html[:closing]} {rule}{html[closing:]}"
 
 
 def _with_render_font_css(html: str) -> str:
@@ -117,11 +105,7 @@ def _with_render_font_css(html: str) -> str:
     if not _configured_families:
         return html
     names = ", ".join(f'"{name}"' for name in _configured_families)
-    rule = f'body{{font-family:{names},"MiSans"}}'
-    closing = html.lower().rfind("</style>")
-    if closing < 0:
-        return f"<style>{rule}</style>{html}"
-    return f"{html[:closing]} {rule}{html[closing:]}"
+    return _inject_style_rule(html, f'body{{font-family:{names},"MiSans"}}')
 
 
 def _base_profile_for_template(card: PreviewCard, template_key: str) -> ResolvedRenderProfile:
@@ -581,38 +565,6 @@ def _png_height(image_bytes: bytes) -> int:
         return image.height
 
 
-def _html_exceeds_limit(
-    html: str,
-    *,
-    renderer: pytakumi.Renderer,
-    width: int,
-    layout_width: int,
-    ratio: float,
-    max_height: int,
-) -> bool:
-    """测量未被截断的布局高度，避免恰好撑满时误加省略提示。"""
-    import pytakumi
-    from pytakumi.api import extract_styles_and_body
-
-    styles, body = extract_styles_and_body(
-        html,
-        width,
-        None,
-        device_pixel_ratio=ratio,
-    )
-    measured = renderer.measure(
-        pytakumi.from_html(body),
-        width=layout_width,
-        stylesheets=styles,
-    )
-    if "height" not in measured:
-        raise ValueError("渲染器未返回有效布局高度")
-    height = measured["height"]
-    if isinstance(height, bool) or not isinstance(height, int | float):
-        raise ValueError("渲染器未返回有效布局高度")
-    return float(height) * ratio > max_height + 0.5
-
-
 def _apply_preview_cutoff(image_bytes: bytes, *, profile: ResolvedRenderProfile) -> bytes:
     """把超过渲染上限的卡片裁到上限像素，并在底部渐隐提示。"""
     with Image.open(io.BytesIO(image_bytes)) as source:
@@ -646,42 +598,48 @@ def _apply_preview_cutoff(image_bytes: bytes, *, profile: ResolvedRenderProfile)
 
 
 @to_thread
-def _render_prepared_html(html: str, *, profile: ResolvedRenderProfile) -> bytes:
-    import pytakumi
-
-    from gsuid_core.utils.html_render import _dpr_from_dpi, _ensure_renderer
-
-    renderer = _ensure_renderer()
-    width = profile.output_width
-    layout_width = profile.layout_width
-    dpi = 96.0 * (width / layout_width)
-    ratio = _dpr_from_dpi(dpi) or 1.0
-    max_css_height = profile.max_height / ratio
-    max_height_css = f".pytakumi-root{{max-width:{layout_width}px;max-height:{max_css_height:g}px;overflow:hidden}}"
-    prepared_html = _with_render_font_css(html)
-    image_bytes = pytakumi.html_to_pic(
-        prepared_html,
-        width=width,
-        height=None,
-        format="png",
-        css=max_height_css,
-        renderer=renderer,
-        device_pixel_ratio=ratio,
-        font_families=_render_font_stack(),
-        lang="zh",
-    )
-    if _png_height(image_bytes) < profile.max_height:
-        return image_bytes
-    if not _html_exceeds_limit(
-        prepared_html,
-        renderer=renderer,
-        width=width,
-        layout_width=layout_width,
-        ratio=ratio,
-        max_height=profile.max_height,
-    ):
+def _finalize_cutoff_if_needed(image_bytes: bytes, *, profile: ResolvedRenderProfile) -> bytes:
+    if _png_height(image_bytes) <= profile.max_height:
         return image_bytes
     return _apply_preview_cutoff(image_bytes, profile=profile)
+
+
+async def _render_prepared_html(html: str, *, profile: ResolvedRenderProfile) -> bytes:
+    from gsuid_core.utils.html_render import render_html_to_bytes
+
+    width = profile.output_width
+    layout_width = profile.layout_width
+    ratio = width / layout_width
+    dpi = 96.0 * ratio
+    # 多留 2px 哨兵高度以区分恰好撑满与真实超限，避免调用私有渲染器测高。
+    max_css_height = (profile.max_height + 2) / ratio
+    prepared_html = _with_render_font_css(html)
+    prepared_html = _inject_style_rule(
+        prepared_html,
+        f".pytakumi-root{{max-height:{max_css_height:g}px;overflow:hidden}}",
+    )
+    if "font_families" in inspect.signature(render_html_to_bytes).parameters:
+        image_bytes = await render_html_to_bytes(
+            prepared_html,
+            max_width=float(width),
+            dpi=dpi,
+            default_font_size=0.0,
+            font_families=_configured_families or None,
+            image_format="png",
+            lang="zh",
+            root_max_width=float(layout_width),
+        )
+    else:
+        image_bytes = await render_html_to_bytes(
+            prepared_html,
+            max_width=float(width),
+            dpi=dpi,
+            default_font_size=0.0,
+            image_format="png",
+            lang="zh",
+            root_max_width=float(layout_width),
+        )
+    return await _finalize_cutoff_if_needed(image_bytes, profile=profile)
 
 
 @to_thread

@@ -156,7 +156,7 @@ CONFIG_DEFAULT: dict[str, GSC] = {
     ),
     "render_font_families": GsListStrConfig(
         title="图片渲染字体列表",
-        desc="按序从上往下依次注册，请确保输入字体已在系统中安装！重启后生效",
+        desc="按序从上往下优先注册，支持系统已安装字体或 data/ParserUID/addons/fonts/ 中的自定义字体（填家族名或文件名）；重启或重载插件后生效",
         data=[],
     ),
     "music_sign_settings_divider": GsDivider(

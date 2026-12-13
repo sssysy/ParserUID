@@ -19,7 +19,7 @@ from gsuid_core.models import Event
 from gsuid_core.server import on_core_start, on_core_shutdown
 from gsuid_core.utils.plugins_config.models import GsListStrConfig
 
-from .paths import THIRDPARTY_SKINS_DIR, THIRDPARTY_PARSERS_DIR
+from .paths import THIRDPARTY_FONTS_DIR, THIRDPARTY_SKINS_DIR, THIRDPARTY_PARSERS_DIR
 from .config import parser_config
 from .models import ContentItem
 from .extract import (
@@ -506,8 +506,8 @@ async def _initialize_parser_runtime() -> None:
 
 
 async def apply_render_fonts() -> None:
-    """启动时按配置注册系统字体；缺失字体只记录日志。"""
-    from ..render.fonts import prepare_render_fonts
+    """启动时按配置向框架增量注册自定义字体；异常与缺失只记日志。"""
+    from ..render.fonts import register_render_fonts
     from ..render.runtime import configure_render_fonts
 
     item = parser_config.get_config("render_font_families")
@@ -517,13 +517,25 @@ async def apply_render_fonts() -> None:
             name = raw.strip()
             if name and name not in configured:
                 configured.append(name)
-    loaded = await prepare_render_fonts(tuple(configured))
-    registered = tuple(name for name, _data in loaded["fonts"])
-    configure_render_fonts(loaded["fonts"], registered)
-    if registered:
-        logger.info(f"[Parser·渲染] 已注册自定义字体 {len(registered)} 个 | fonts={', '.join(registered)}")
-    if loaded["missing"]:
-        logger.warning(f"[Parser·渲染] 字体未安装，已跳过 | missing={', '.join(loaded['missing'])}")
+    report = await register_render_fonts(tuple(configured))
+    configure_render_fonts(report.registered_families)
+    if report.unsupported_core:
+        if configured:
+            logger.warning("[Parser·渲染] 当前 gsuid_core 版本不支持 register_html_font，已跳过自定义字体注册")
+        return
+    if report.registered_families:
+        logger.info(
+            f"[Parser·渲染] 已注册自定义字体 {len(report.registered_families)} 个 "
+            f"| fonts={', '.join(report.registered_families)}"
+        )
+    if report.skipped_reserved:
+        logger.warning(
+            f"[Parser·渲染] 保留名或 CSS 通用族名禁止覆盖，已跳过 | skipped={', '.join(report.skipped_reserved)}"
+        )
+    if report.missing:
+        logger.warning(f"[Parser·渲染] 字体未找到，已跳过 | missing={', '.join(report.missing)}")
+    if report.failed:
+        logger.warning(f"[Parser·渲染] 字体注册失败或与其他插件冲突，已跳过 | failed={', '.join(report.failed)}")
 
 
 @to_thread
@@ -531,6 +543,7 @@ def _ensure_addons_dirs() -> None:
     """启动时创建第三方资源目录，方便管理员直接放入资源。"""
     THIRDPARTY_PARSERS_DIR.mkdir(parents=True, exist_ok=True)
     THIRDPARTY_SKINS_DIR.mkdir(parents=True, exist_ok=True)
+    THIRDPARTY_FONTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @on_core_shutdown

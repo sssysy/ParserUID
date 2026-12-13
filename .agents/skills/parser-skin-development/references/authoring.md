@@ -94,7 +94,7 @@ def prepare_context(card: PreviewCard) -> Mapping[str, object]:
 - `zoom`、`backdrop-filter`、`mix-blend-mode` 和依赖外部浏览器字体回退的写法不稳定。
 - SVG 指标图标通过 `mask-image` 按 `metric_colors` 着色已在 `pytakumi` 中验证可用；但复杂图片渐隐/遮罩仍优先使用 PIL 预处理为 RGBA 图片，不要依赖复杂 CSS `mask-image`。
 - 其他内联 SVG 在复杂路径下可能异常；固定图标优先使用 `helpers.icon()` 或 `data_uri_svg()` / 预处理 PNG data URI。
-- 系统自定义字体通过全局配置 `render_font_families` 在启动时注册并注入 `body` 字体栈，皮肤模板保持以 `MiSans` 为基础回退即可。
+- 自定义字体通过全局配置 `render_font_families`（支持 `data/ParserUID/addons/fonts/` 目录中的字体文件及系统已安装字体）在启动时经 GsCore 公开接口 `register_html_font(..., name="ParserUID-<Family>", plugin="ParserUID")` 增量注册（可变字体不传 `weight`，静态拆分字重按 `weight`/`style` 分别注册；拦截保留名与 CSS 通用族名，旧 Core 自动降级），渲染阶段通过 `render_html_to_bytes(..., font_families=...)` 与 `body` 字体栈注入生效；皮肤模板保持以 `MiSans` 为基础回退即可。
 
 ## 完整骨架
 

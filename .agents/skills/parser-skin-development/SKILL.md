@@ -33,7 +33,7 @@ description: >
    - `skin.templates[card.card_type]`（或视频卡回退 `video`）；
    - `skin.templates["default"]` 兜底。
 4. 若命中模板包存在 `context.py`，调用 `prepare_context(card, ...)` 生成 Jinja 上下文（按签名注入 `proxy`、`metric_color`、`data`、`assets`、`template_name`）。
-5. 按 `RenderProfile` 合并顺序（隐式默认 -> 模板包 `manifest.profiles` -> 单卡 `card.render_profile`）决定画布宽度、输出宽度、亮暗底色、裁切上限与底部渐隐，注入系统注册字体 CSS 后由 `pytakumi` 渲染为 PNG；超 `max_height` 自动裁切并叠加渐隐与圆点提示；若开启 `compress_large_render` 且 PNG 超过 2 MB，转换为渐进式 JPEG。
+5. 按 `RenderProfile` 合并顺序（隐式默认 -> 模板包 `manifest.profiles` -> 单卡 `card.render_profile`）决定画布宽度、输出宽度、亮暗底色、裁切上限与底部渐隐，注入通过框架 `register_html_font` 注册的自定义字体 CSS 后，经公开接口 `gsuid_core.utils.html_render.render_html_to_bytes` 渲染为 PNG；超 `max_height` 自动裁切并叠加渐隐与圆点提示；若开启 `compress_large_render` 且 PNG 超过 2 MB，转换为渐进式 JPEG。
 
 ## 皮肤核心契约
 
