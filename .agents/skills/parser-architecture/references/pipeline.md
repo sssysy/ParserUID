@@ -38,10 +38,11 @@
   - `MediaOrTextItem`：包装有序惰性 `ContentItem`（`text` / `image` / `video` / `audio` / `file`），发送前校验文件大小与音视频时长上限；单项下载/超限失败记录为独立失败提示，不阻断后续项。
   - `NativeMusicCardItem`：仅当 `send_qq_music_card` 与 `supports_onebot_ark` 同时满足时，经 `delivery/music_card.sign_music_card()` 签名并由 `delivery/onebot.send_music_card()` 发送原生 JSON 卡片；成功则登记 `"music_card"` 标签，后续带 `skip_if_delivered=("music_card",)` 的歌词项自动跳过；失败静默继续。
   - `AlternativeGroup`：声明式回退链，按序尝试候选（默认 `stop_on_success=True` 首个成功即止），成功后登记 `group_id` 与 `group_id:tag`。
-- **合并策略（`merge_policy`）与回退**：
-  - `"never"` 强制独立发送（如预览卡、原生音乐卡片）；`"always"` 强制单节点合并；`"auto"` 队列达到 `forward_threshold`（默认 `3`，为 `0` 时关闭）时尝试 `MessageSegment.node(segments)` 合并转发。
+- **合并策略（`merge_policy`）与单段发送**：
+  - 所有普通出站解析结果均遵守**单条消息仅容纳单个消息段（单一类型）**契约，不再把多种媒体/文本混打包进同一条普通消息；
+  - `"never"` 强制逐条独立发送（如预览卡、原生音乐卡片）；`"always"` 在 `capabilities.supports_node` 为 `True` 时强制走 `MessageSegment.node(...)`，否则逐条发送原消息段；`"auto"` 队列按展开后的最终消息条数判定，达到 `forward_threshold`（默认 `3`，为 `0` 时关闭）且 `capabilities.supports_node` 为 `True` 时使用 `MessageSegment.node(segments)`（每条消息独立成节点），未达阈值或 `capabilities.supports_node` 为 `False` 时均逐条发送单个消息段。
   - GsCore 的 `Bot.send()` 不返回适配器成功回执，**严禁**靠空返回值探测是否支持 `node`。
-  - 仅当 `capabilities.supports_node` 为 `False` 时，回退发送 `build_text_fallback()` 纯文字摘要（`DeliveryPlan.summary` 缺省时自动由 `derive_plan_summary()` 从首个预览卡派生标题、作者、正文与脱敏来源链接）。
+  - `build_text_fallback()` 用于预览卡片渲染失败时的纯文字摘要回退（`DeliveryPlan.summary` 缺省时由 `derive_plan_summary()` 从首个预览卡派生）。
 - **`delivery/sender.py` 兼容门面**：保留 `send_description`、`send_preview_card`、`send_parse_result`、`send_result_for_event` 与 `build_text_fallback` 签名，底层统一委托 `delivery/pipeline.execute_delivery_plan()`。
 
 ## 4. AI 拦截与工具编排

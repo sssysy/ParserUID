@@ -48,9 +48,17 @@ def tweet_contents(
     if tweet.article_cover_url:
         contents.append(create_graphic(tweet.article_cover_url))
     if tweet.article_blocks:
+        pending_text: list[str] = []
+
+        def flush_text() -> None:
+            if not pending_text:
+                return
+            contents.append(TextContent("\n\n".join(pending_text)))
+            pending_text.clear()
+
         for block in tweet.article_blocks:
             if block.kind == "text" and block.text:
-                contents.append(TextContent(block.text))
+                pending_text.append(block.text)
             elif block.media is not None:
                 item = media_content(
                     block.media,
@@ -59,7 +67,9 @@ def tweet_contents(
                     create_dynamic=create_dynamic,
                 )
                 if item is not None:
+                    flush_text()
                     contents.append(item)
+        flush_text()
     elif translation:
         contents.append(TextContent(f"Grok 翻译：\n{translation}"))
     elif tweet.text:

@@ -26,7 +26,6 @@ from .models import (
     SingleDeliveryItem,
     NativeMusicCardItem,
     summary_from_card,
-    derive_plan_summary,
 )
 from .onebot import send_music_card
 from .music_card import sign_music_card
@@ -297,6 +296,13 @@ class _BuiltContent:
     notices: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _PendingMessage:
+    segment: Message
+    tags: tuple[str, ...] = ()
+    notices: tuple[str, ...] = ()
+
+
 async def _validate_media_limits(
     path: Path,
     duration: float,
@@ -431,7 +437,6 @@ async def execute_delivery_plan(
     caps = capabilities if capabilities is not None else resolve_capabilities(ev)
     if caps.forward_threshold < 0:
         raise ValueError("合并转发阈值不能为负数")
-    summary = derive_plan_summary(plan)
     origin_msg_id = _resolve_origin_msg_id(bot, ev)
     next_preview_reply_id = origin_msg_id
     delivered_tags: set[str] = set()
@@ -443,11 +448,7 @@ async def execute_delivery_plan(
             continue
 
         stage_failures: list[str] = []
-        pending_segments: list[Message] = []
-        pending_count = 0
-        pending_split_text = False
-        pending_tags: set[str] = set()
-        pending_notices: list[str] = []
+        pending_items: list[_PendingMessage] = []
 
         async def send_notices(notices: Sequence[str]) -> None:
             nonlocal any_sent
@@ -458,49 +459,35 @@ async def execute_delivery_plan(
                 any_sent = True
 
         async def flush_pending() -> None:
-            nonlocal any_sent, pending_count, pending_split_text
-            if not pending_segments:
+            nonlocal any_sent
+            if not pending_items:
                 return
-            snapshot = list(pending_segments)
-            count = pending_count
-            send_individually = pending_split_text
-            tags_snapshot = set(pending_tags)
-            notices_snapshot = list(pending_notices)
-            pending_segments.clear()
-            pending_tags.clear()
-            pending_notices.clear()
-            pending_count = 0
-            pending_split_text = False
+            snapshot = list(pending_items)
+            pending_items.clear()
+            count = len(snapshot)
             should_merge = caps.forward_threshold > 0 and count >= caps.forward_threshold
-            used_text_fallback = False
+            if should_merge and caps.supports_node:
+                logger.info(f"[Parser·发送] 使用合并转发 | stage={stage.name} | count={count}")
+                if await _send_raw(bot, [MessageSegment.node([entry.segment for entry in snapshot])]):
+                    any_sent = True
+                    for entry in snapshot:
+                        delivered_tags.update(entry.tags)
+                    await send_notices([notice for entry in snapshot for notice in entry.notices])
+                return
             if should_merge:
-                if caps.supports_node:
-                    logger.info(f"[Parser·发送] 使用合并转发 | stage={stage.name} | count={count}")
-                    ok = await _send_raw(bot, [MessageSegment.node(snapshot)])
-                else:
-                    logger.warning(f"[Parser·发送] 合并转发不可用，发送文字摘要 | stage={stage.name} | count={count}")
-                    fallback = build_text_fallback(summary, count)
-                    ok = await _send_raw(bot, MessageSegment.text(fallback))
-                    used_text_fallback = True
-            elif send_individually and len(snapshot) > 1:
-                ok = False
-                for seg in snapshot:
-                    if await _send_raw(bot, [seg]):
-                        ok = True
-            else:
-                ok = await _send_raw(bot, snapshot)
-            if ok:
-                any_sent = True
-                if not used_text_fallback:
-                    delivered_tags.update(tags_snapshot)
-                    await send_notices(notices_snapshot)
+                logger.info(f"[Parser·发送] 合并转发不可用，改为逐条发送 | stage={stage.name} | count={count}")
+            for entry in snapshot:
+                if await _send_raw(bot, [entry.segment]):
+                    any_sent = True
+                    delivered_tags.update(entry.tags)
+                    await send_notices(entry.notices)
 
-        async def should_skip_now(required: frozenset[str]) -> bool:
+        async def should_skip_now(required: tuple[str, ...]) -> bool:
             if not required:
                 return False
             if _should_skip(required, delivered_tags):
                 return True
-            if _should_skip(required, pending_tags):
+            if any(tag in entry.tags for entry in pending_items for tag in required):
                 await flush_pending()
                 return _should_skip(required, delivered_tags)
             return False
@@ -514,7 +501,7 @@ async def execute_delivery_plan(
             has_more_preview_cards: bool = False,
         ) -> tuple[bool, tuple[str, ...]]:
             """尝试执行单个投递项，返回 (是否已投递或已入队, 产生的失败提示)。"""
-            nonlocal any_sent, next_preview_reply_id, pending_count, pending_split_text
+            nonlocal any_sent, next_preview_reply_id
             if await should_skip_now(item.skip_if_delivered):
                 return False, ()
 
@@ -568,9 +555,8 @@ async def execute_delivery_plan(
                             delivered_tags.update(tags_to_add)
                             return True, ()
                         return False, ()
-                    fallback_segment = MessageSegment.text(build_text_fallback(summary, 1))
                     payload = _attach_preview_reply(
-                        fallback_segment,
+                        segment,
                         next_preview_reply_id,
                         enabled=caps.reply_render_preview,
                     )
@@ -578,13 +564,12 @@ async def execute_delivery_plan(
                     ok, sent_msg_id = await _send_preview_raw(bot, payload, wait_recall=wait_recall)
                     if ok:
                         any_sent = True
+                        delivered_tags.update(tags_to_add)
                         if wait_recall:
                             next_preview_reply_id = sent_msg_id or origin_msg_id
                         return True, ()
                     return False, ()
-                pending_segments.append(segment)
-                pending_count += 1
-                pending_tags.update(tags_to_add)
+                pending_items.append(_PendingMessage(segment=segment, tags=tags_to_add))
                 return True, ()
 
             # MediaOrTextItem
@@ -596,13 +581,10 @@ async def execute_delivery_plan(
 
             if item.merge_policy == "never":
                 await flush_pending()
-                if len(built.segments) > 1:
-                    sent_any = False
-                    for seg in built.segments:
-                        if await _send_raw(bot, [seg]):
-                            sent_any = True
-                else:
-                    sent_any = await _send_raw(bot, list(built.segments))
+                sent_any = False
+                for seg in built.segments:
+                    if await _send_raw(bot, [seg]):
+                        sent_any = True
                 if sent_any:
                     any_sent = True
                     delivered_tags.update(item.tags)
@@ -621,18 +603,28 @@ async def execute_delivery_plan(
                         await send_notices(built.notices)
                         return True, built.failures
                     return False, built.failures
-                if await _send_raw(bot, MessageSegment.text(build_text_fallback(summary, 1))):
+                sent_any = False
+                for seg in built.segments:
+                    if await _send_raw(bot, [seg]):
+                        sent_any = True
+                if sent_any:
                     any_sent = True
+                    delivered_tags.update(item.tags)
+                    delivered_tags.update(extra_tags)
+                    await send_notices(built.notices)
                     return True, built.failures
                 return False, built.failures
 
-            pending_segments.extend(built.segments)
-            pending_count += len(built.segments)
-            if len(built.segments) > 1:
-                pending_split_text = True
-            pending_tags.update(item.tags)
-            pending_tags.update(extra_tags)
-            pending_notices.extend(built.notices)
+            item_tags = (*item.tags, *extra_tags)
+            last_index = len(built.segments) - 1
+            for seg_index, seg in enumerate(built.segments):
+                pending_items.append(
+                    _PendingMessage(
+                        segment=seg,
+                        tags=item_tags,
+                        notices=built.notices if seg_index == last_index else (),
+                    )
+                )
             return True, built.failures
 
         for entry_index, entry in enumerate(stage.entries):

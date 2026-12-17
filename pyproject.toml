@@ -1,6 +1,6 @@
 [project]
 name = "ParserUID"
-version = "0.1.0"
+version = "0.2.0"
 description = "多平台聚合解析插件"
 authors = [
     {name = "sssysy", email = "sssysy@vip.qq.com"},
@@ -14,7 +14,6 @@ dependencies = [
     "jmcomic>=2.7.13,<3.0",
     "protobuf>=6.0.0",
     "pycryptodome>=3.20.0",
-    "qrcode[pil]>=7.4.2",
     "yt-dlp>=2025.1.26",
 ]
 gscore_auto_upgrade_dep = [

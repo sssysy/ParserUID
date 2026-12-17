@@ -106,23 +106,28 @@ class TiebaParser(BaseParser):
 
     def _contents(self, fragments: list[Fragment]) -> list[ContentItem]:
         output: list[ContentItem] = []
+        pending_text: list[str] = []
+
+        def flush_text() -> None:
+            merged = "".join(pending_text).strip()
+            pending_text.clear()
+            if merged:
+                output.append(TextContent(merged))
+
         for item in fragments:
-            if item.kind == "text":
+            if item.kind in {"text", "emoji"}:
                 if item.text:
-                    output.append(TextContent(item.text))
-                continue
-            if item.kind == "emoji":
-                if item.text:
-                    output.append(TextContent(item.text))
+                    pending_text.append(item.text)
                 continue
             if item.kind == "link":
                 text = item.text or item.url
                 if text:
-                    output.append(TextContent(text))
+                    pending_text.append(text)
                 continue
             if item.kind == "image" and item.image is not None:
                 url = normalize_media_url(item.image.url, hosts=IMAGE_HOSTS)
                 if url:
+                    flush_text()
                     output.extend(
                         self.create_image_contents(
                             [url],
@@ -132,6 +137,7 @@ class TiebaParser(BaseParser):
                     )
                 continue
             if item.kind == "video" and item.video is not None:
+                flush_text()
                 output.append(
                     self.create_video_content(
                         item.video.url,
@@ -140,6 +146,7 @@ class TiebaParser(BaseParser):
                         proxy=self.proxy,
                     )
                 )
+        flush_text()
         return output
 
     def _comments(self, comments: list[CommentInfo]) -> tuple[Comment, ...]:
