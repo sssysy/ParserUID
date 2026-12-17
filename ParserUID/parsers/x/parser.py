@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 import uuid
 import asyncio
+import hashlib
 from typing import ClassVar
+from pathlib import Path
 from collections.abc import Sequence
 
 import httpx
@@ -20,9 +22,11 @@ from .models import (
     decode_response,
 )
 from ...core.models import Platform, ContentItem
+from ...media.ffmpeg import video_to_gif
 from ...render.blocks import build_image_blocks
 from ...render.models import Author, Metric, ImageBlock, PreviewCard
 from ...core.exceptions import ParseException
+from ...delivery.models import DeliveryPlan, DeliveryEntry, MediaOrTextItem, AlternativeGroup
 
 V2_BEARER = (
     "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
@@ -310,24 +314,68 @@ class XParser(BaseParser):
             fallback_urls=fallbacks_seq,
         )
 
-    def _create_dynamic(self, url: str) -> ContentItem:
-        return self.create_dynamic_contents([url], headers=self._media_headers(), proxy=self.proxy)[0]
+    def _create_dynamic(self, url: str) -> ContentItem | DeliveryEntry:
+        headers = self._media_headers()
+        proxy = self.proxy
+        mp4_content = self.create_dynamic_contents([url], headers=headers, proxy=proxy)[0]
+        if not self.config.get_bool("gif_as_image", True):
+            return mp4_content
+
+        async def _load_gif() -> Path:
+            video_path = await self.downloader.download_file(url, headers=headers, proxy=proxy)
+            output_path = (
+                video_path.with_name(f"{video_path.stem}_converted.gif")
+                if video_path.suffix.lower() == ".gif"
+                else video_path.with_suffix(".gif")
+            )
+            return await video_to_gif(video_path=video_path, output_path=output_path)
+
+        gif_content = self.create_image_content(loader=_load_gif)
+        group_key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+        return AlternativeGroup(
+            candidates=(
+                MediaOrTextItem(content=gif_content, tags=frozenset({"gif"})),
+                MediaOrTextItem(content=mp4_content, tags=frozenset({"mp4"})),
+            ),
+            group_id=f"x_gif_{group_key}",
+        )
 
     def _create_graphic(self, url: str) -> ContentItem:
         return self.create_image_contents([url], headers=self._media_headers(), proxy=self.proxy)[0]
 
     def _image_blocks(self, tweet: XTweet) -> tuple[ImageBlock, ...]:
-        """图片推文与长文图片按原顺序进入卡片，视频不重复渲染封面。"""
-        urls = [media.source_url for media in tweet.media if media.kind == "photo" and media.source_url]
+        """图片与 GIF 首帧按原顺序进入卡片，视频不重复渲染封面。"""
+        urls = [
+            url
+            for media in tweet.media
+            if (
+                url := (
+                    media.source_url
+                    if media.kind == "photo"
+                    else media.cover_url
+                    if media.kind == "animated_gif"
+                    else ""
+                )
+            )
+        ]
         if not urls:
             urls = [
-                block.media.source_url
+                url
                 for block in tweet.article_blocks
-                if block.media is not None and block.media.kind == "photo" and block.media.source_url
+                if block.media is not None
+                and (
+                    url := (
+                        block.media.source_url
+                        if block.media.kind == "photo"
+                        else block.media.cover_url
+                        if block.media.kind == "animated_gif"
+                        else ""
+                    )
+                )
             ]
         return build_image_blocks(urls, limit=self.card_image_limit)
 
-    def _contents(self, tweet: XTweet, *, translation: str = "") -> list[ContentItem]:
+    def _contents(self, tweet: XTweet, *, translation: str = "") -> list[ContentItem | DeliveryEntry]:
         return tweet_contents(
             tweet,
             create_image=self._create_image,
@@ -355,7 +403,7 @@ class XParser(BaseParser):
 
     @handle("x.com", STATUS_PATTERN.format(host=r"x\.com"))
     @handle("twitter.com", STATUS_PATTERN.format(host=r"twitter\.com"))
-    async def _parse(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse(self, searched: re.Match[str]) -> DeliveryPlan:
         tweet_id = searched.group("tweet_id")
         payload = await self._request_tweet(tweet_id)
         try:
@@ -382,7 +430,7 @@ class XParser(BaseParser):
         cover = first_cover_url(tweet) or None
         is_video = video_media is not None
 
-        await self.send_info(
+        card = self.build_card(
             title=tweet.title or ("X 视频" if is_video else "X 动态"),
             card_type="video" if is_video else "common",
             author=self._author(tweet),
@@ -399,4 +447,4 @@ class XParser(BaseParser):
         contents = self._contents(tweet, translation=translation)
         if tweet.quoted is not None:
             contents.extend(self._contents(tweet.quoted))
-        return self.result(contents)
+        return self.plan(card=card, items=contents)

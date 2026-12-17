@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from .models import XMedia, XTweet
 from ...core.models import ContentItem, TextContent
+from ...delivery.models import DeliveryEntry
 
 
 def media_content(
@@ -13,12 +14,14 @@ def media_content(
     *,
     create_image: Callable[[str], ContentItem],
     create_video: Callable[..., ContentItem],
-    create_dynamic: Callable[[str], ContentItem],
-) -> ContentItem | None:
+    create_dynamic: Callable[[str], ContentItem | DeliveryEntry],
+) -> ContentItem | DeliveryEntry | None:
     if media.kind == "photo":
         return create_image(media.source_url)
     if media.kind == "animated_gif":
-        return create_dynamic(media.source_url)
+        if media.best_variant is None:
+            return create_image(media.source_url) if media.source_url else None
+        return create_dynamic(media.best_variant.url)
     best = media.best_variant
     if best is None:
         return None
@@ -40,11 +43,11 @@ def tweet_contents(
     *,
     create_image: Callable[[str], ContentItem],
     create_video: Callable[..., ContentItem],
-    create_dynamic: Callable[[str], ContentItem],
+    create_dynamic: Callable[[str], ContentItem | DeliveryEntry],
     create_graphic: Callable[[str], ContentItem],
     translation: str = "",
-) -> list[ContentItem]:
-    contents: list[ContentItem] = []
+) -> list[ContentItem | DeliveryEntry]:
+    contents: list[ContentItem | DeliveryEntry] = []
     if tweet.article_cover_url:
         contents.append(create_graphic(tweet.article_cover_url))
     if tweet.article_blocks:

@@ -148,6 +148,11 @@ def _unlink_safely(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
+@to_thread
+def _has_nonempty_file(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
 async def merge_av(
     *,
     video_path: Path,
@@ -233,6 +238,41 @@ async def merge_to_live_mp4(
             detail = sanitize_error_text(stderr.decode("utf-8", errors="ignore"))[:300]
             logger.warning(f"[Parser·媒体] 实况合成失败 | code={code} | detail={detail}")
             raise RuntimeError(f"实况合成失败，退出码：{code}")
+        await _move_into_place(temp_path, output_path)
+        return output_path
+    finally:
+        await _unlink_safely(temp_path)
+
+
+async def video_to_gif(
+    *,
+    video_path: Path,
+    output_path: Path,
+) -> Path:
+    """保留原分辨率与帧率，将短视频转换为循环播放的 GIF 动图。"""
+    if await _has_nonempty_file(output_path):
+        return output_path
+    temp_path = await _prepare_temp_output_path(output_path)
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(video_path),
+        "-filter_complex",
+        "[0:v]split[a][b];[a]palettegen[p];[b][p]paletteuse",
+        "-loop",
+        "0",
+        str(temp_path),
+    ]
+    try:
+        code, _, stderr = await exec_ffmpeg_cmd(cmd)
+        if code != 0:
+            detail = sanitize_error_text(stderr.decode("utf-8", errors="ignore"))[:300]
+            logger.warning(f"[Parser·媒体] 视频转 GIF 失败 | code={code} | detail={detail}")
+            raise RuntimeError(f"视频转 GIF 失败，退出码：{code}")
         await _move_into_place(temp_path, output_path)
         return output_path
     finally:

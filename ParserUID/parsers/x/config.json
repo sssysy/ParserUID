@@ -16,6 +16,12 @@
       "hint": "讲正文替换为 Grok 翻译",
       "default": false
     },
+    "gif_as_image": {
+      "type": "bool",
+      "label": "将 GIF 解析为动图",
+      "hint": "开启后将 X 的 GIF（MP4）转换为 GIF 动图发送，失败或超限时自动回退为 MP4；关闭后直接按 MP4 视频发送",
+      "default": true
+    },
     "sensitive_mode": {
       "type": "select",
       "label": "敏感内容处理",
