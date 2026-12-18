@@ -344,6 +344,28 @@ class BilibiliParser(BaseParser):
         page = int(searched.groupdict().get("page") or 1)
         return await self._parse_video(bvid=bvid, page=page)
 
+    _BARE_BVID_PATTERN: ClassVar[str] = (
+        r"(?<![0-9A-Za-z/_?=&.-])(?P<bvid>[bB][vV]1[1-9A-HJ-NP-Za-km-z]{9})(?![0-9A-Za-z])"
+    )
+    _BARE_AVID_PATTERN: ClassVar[str] = r"(?<![0-9A-Za-z/_?=&.-])[aA][vV](?P<avid_digits>[1-9]\d{0,14})(?![0-9A-Za-z])"
+
+    @handle("BV", _BARE_BVID_PATTERN)
+    @handle("bv", _BARE_BVID_PATTERN)
+    @handle("Bv", _BARE_BVID_PATTERN)
+    @handle("bV", _BARE_BVID_PATTERN)
+    async def _parse_bare_bvid(self, searched: re.Match[str]) -> list[ContentItem]:
+        raw_bvid = searched.group("bvid")
+        bvid = f"BV{raw_bvid[2:]}"
+        return await self._parse_video(bvid=bvid, page=1)
+
+    @handle("AV", _BARE_AVID_PATTERN)
+    @handle("av", _BARE_AVID_PATTERN)
+    @handle("Av", _BARE_AVID_PATTERN)
+    @handle("aV", _BARE_AVID_PATTERN)
+    async def _parse_bare_avid(self, searched: re.Match[str]) -> list[ContentItem]:
+        avid = int(searched.group("avid_digits"))
+        return await self._parse_video(bvid=av2bv(avid), avid=avid, page=1)
+
     @handle("/dynamic/", r"bilibili\.com/dynamic/(?P<dynamic_id>\d+)")
     @handle("t.bili", r"t\.bilibili\.com/(?P<dynamic_id>\d+)")
     async def _parse_dynamic(self, searched: re.Match[str]):
