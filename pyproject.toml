@@ -24,3 +24,8 @@ gscore_auto_upgrade_dep = [
 
 [tool.pdm]
 distribution = false
+
+[[tool.gsuid.recommend_plugins]]
+id = "OneBotUID"
+reason = "本插件的 触发解析贴表情、音乐解析为卡片发送 功能依赖此插件。"
+default_checked = false
