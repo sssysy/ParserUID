@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal, TypeAlias
 from dataclasses import field, dataclass
 
 import msgspec
@@ -242,6 +243,25 @@ class BiliUserSpaceReply(Struct):
     data: BiliUserSpaceData | None = None
 
 
+BiliBlockKind: TypeAlias = Literal[
+    "text",
+    "heading1",
+    "heading2",
+    "heading3",
+    "quote",
+    "code",
+    "image",
+]
+BiliHeadingKind: TypeAlias = Literal["heading1", "heading2", "heading3"]
+
+
+@dataclass(frozen=True, slots=True)
+class BiliPostBlock:
+    kind: BiliBlockKind
+    value: str
+    extra: str = ""
+
+
 @dataclass(slots=True)
 class BiliDynamicAuthor:
     mid: str = ""
@@ -263,6 +283,7 @@ class BiliDynamicContent:
     orig: BiliDynamicContent | None = None
     segments: list[tuple[str, str]] = field(default_factory=list)
     is_article: bool = False
+    blocks: list[BiliPostBlock] = field(default_factory=list)
 
 
 class BiliSummaryPartOutline(Struct):

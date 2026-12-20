@@ -13,7 +13,9 @@ from gsuid_core.logger import logger
 
 from ..base import BaseParser, handle
 from .content import (
+    FeedBlock,
     feed_text,
+    feed_blocks,
     build_comments,
     decode_feed_page,
     format_timestamp,
@@ -23,7 +25,7 @@ from .content import (
 )
 from ...core.models import Platform, ContentItem, TextContent
 from ...render.blocks import build_image_blocks
-from ...render.models import Comment
+from ...render.models import Comment, CardBlock, CodeBlock, TextBlock, QuoteBlock
 from ...core.exceptions import ParseException
 
 _MIRROR_HOST: Literal["https://www.coolapk1s.com"] = "https://www.coolapk1s.com"
@@ -65,6 +67,7 @@ class CoolapkParser(BaseParser):
         if feed is None:
             raise ParseException("酷安动态不存在或已删除")
 
+        body_blocks = feed_blocks(feed)
         text = feed_text(feed)
         image_urls = normalize_media_urls(feed.pic_arr or [])
         if not text and not image_urls:
@@ -84,19 +87,27 @@ class CoolapkParser(BaseParser):
         if image_urls:
             extra_info.append(f"图片 {len(image_urls)} 张")
 
+        image_blocks = build_image_blocks(
+            image_urls,
+            limit=self.card_image_limit,
+            headers=_MEDIA_HEADERS,
+        )
+        if _has_rich_blocks(body_blocks):
+            card_text = ""
+            card_blocks: tuple[CardBlock, ...] = (*_build_body_card_blocks(body_blocks), *image_blocks)
+        else:
+            card_text = text
+            card_blocks = image_blocks
+
         await self.send_info(
             title=title,
             card_type="common",
             author=author,
-            text=text,
+            text=card_text,
             url=f"https://www.coolapk.com/feed/{feed_id}",
             timestamp=format_timestamp(feed.dateline),
             extra_info=" · ".join(extra_info) if extra_info else None,
-            blocks=build_image_blocks(
-                image_urls,
-                limit=self.card_image_limit,
-                headers=_MEDIA_HEADERS,
-            ),
+            blocks=card_blocks,
             comments=comments,
         )
         logger.info(f"[Parser·酷安] 解析完成 | feed_id={feed_id} | images={len(image_urls)} | comments={len(comments)}")
@@ -153,3 +164,21 @@ class CoolapkParser(BaseParser):
                 raise ParseException(f"{error}：接口返回非 HTML")
             return response.text
         raise ParseException(error)
+
+
+def _has_rich_blocks(body_blocks: Sequence[FeedBlock]) -> bool:
+    return any(block.kind != "text" for block in body_blocks)
+
+
+def _build_body_card_blocks(body_blocks: Sequence[FeedBlock]) -> tuple[CardBlock, ...]:
+    result: list[CardBlock] = []
+    for block in body_blocks:
+        if block.kind == "text":
+            result.append(TextBlock(block.value))
+        elif block.kind == "heading1" or block.kind == "heading2" or block.kind == "heading3":
+            result.append(TextBlock(block.value, style=block.kind))
+        elif block.kind == "quote":
+            result.append(QuoteBlock(text=block.value))
+        elif block.kind == "code":
+            result.append(CodeBlock(code=block.value))
+    return tuple(result)

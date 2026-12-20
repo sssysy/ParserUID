@@ -24,7 +24,16 @@ from .models import (
 from ...core.models import Platform, ContentItem
 from ...media.ffmpeg import video_to_gif
 from ...render.blocks import build_image_blocks
-from ...render.models import Author, Metric, ImageBlock, PreviewCard
+from ...render.models import (
+    Author,
+    Metric,
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    PreviewCard,
+)
 from ...core.exceptions import ParseException
 from ...delivery.models import DeliveryPlan, DeliveryEntry, MediaOrTextItem, AlternativeGroup
 
@@ -343,6 +352,34 @@ class XParser(BaseParser):
     def _create_graphic(self, url: str) -> ContentItem:
         return self.create_image_contents([url], headers=self._media_headers(), proxy=self.proxy)[0]
 
+    def _article_card_blocks(self, tweet: XTweet) -> tuple[CardBlock, ...]:
+        """按原文顺序构建 X Article 的语义正文块与内嵌图片。"""
+        result: list[CardBlock] = []
+        images = 0
+        limit = self.card_image_limit
+        for block in tweet.article_blocks:
+            if block.kind == "text" and block.text:
+                result.append(TextBlock(block.text))
+            elif block.kind in ("heading1", "heading2", "heading3") and block.text:
+                result.append(TextBlock(block.text, style=block.kind))
+            elif block.kind == "quote" and block.text:
+                result.append(QuoteBlock(text=block.text))
+            elif block.kind == "code" and block.text:
+                result.append(CodeBlock(code=block.text, language=block.language))
+            elif block.kind == "media" and block.media is not None:
+                url = (
+                    block.media.source_url
+                    if block.media.kind == "photo"
+                    else block.media.cover_url
+                    if block.media.kind == "animated_gif"
+                    else ""
+                )
+                if not url or (0 < limit <= images):
+                    continue
+                images += 1
+                result.append(ImageBlock(url=url, caption=block.caption or None))
+        return tuple(result)
+
     def _image_blocks(self, tweet: XTweet) -> tuple[ImageBlock, ...]:
         """图片与 GIF 首帧按原顺序进入卡片，视频不重复渲染封面。"""
         urls = [
@@ -430,6 +467,21 @@ class XParser(BaseParser):
         cover = first_cover_url(tweet) or None
         is_video = video_media is not None
 
+        if tweet.is_article and tweet.article_blocks:
+            blocks: tuple[CardBlock, ...] = self._article_card_blocks(tweet)
+            if blocks:
+                extra_lines: list[str] = []
+                if translation:
+                    extra_lines.append(f"Grok 翻译：\n{translation}")
+                if tweet.poll is not None:
+                    extra_lines.append(poll_text(tweet.poll))
+                card_text = "\n".join(extra_lines)
+            else:
+                card_text = "\n".join(desc_lines)
+        else:
+            blocks = self._image_blocks(tweet)
+            card_text = "\n".join(desc_lines)
+
         card = self.build_card(
             title=tweet.title or ("X 视频" if is_video else "X 动态"),
             card_type="video" if is_video else "common",
@@ -437,11 +489,11 @@ class XParser(BaseParser):
             cover_url=cover,
             video_duration=f"{int(video_media.duration)}秒" if (video_media and video_media.duration > 0) else None,
             video_quality=_resolution(video_media) if video_media else None,
-            text="\n".join(desc_lines),
+            text=card_text,
             url=tweet.source_url,
             metrics=self._metrics(tweet),
             repost=repost,
-            blocks=self._image_blocks(tweet),
+            blocks=blocks,
         )
 
         contents = self._contents(tweet, translation=translation)

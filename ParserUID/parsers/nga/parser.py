@@ -21,12 +21,18 @@ from curl_cffi.requests.exceptions import RequestException
 from gsuid_core.logger import logger
 
 from ..base import BaseParser, handle
-from .content import Segment, parse_post_html
+from .content import PostBlock, parse_post_html
 from .request import NgaRequest
 from ...core.config import parser_config
 from ...core.models import Platform, ContentItem, TextContent, ImageContent
-from ...render.blocks import build_card_blocks
-from ...render.models import CardBlock, TextBlock, ImageBlock
+from ...render.models import (
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    TableBlock,
+)
 from ...core.exceptions import (
     ParseException,
     DownloadException,
@@ -204,30 +210,65 @@ class NGAParser(BaseParser):
 
     def _build_card_blocks_from_local(
         self,
-        segments: Sequence[Segment],
+        post_blocks: Sequence[PostBlock],
         local_images: Mapping[str, Path],
+        *,
+        allow_remote_images: bool = False,
     ) -> tuple[CardBlock, ...]:
-        merged: list[tuple[str, str]] = []
-        for kind, value in segments:
-            if not value:
-                continue
-            if kind == "text" and merged and merged[-1][0] == "text":
-                merged[-1] = ("text", f"{merged[-1][1]}\n\n{value}")
-                continue
-            merged.append((kind, value))
-
         blocks: list[CardBlock] = []
+        pending_texts: list[str] = []
         images = 0
         limit = self.card_image_limit
-        for kind, value in merged:
-            if kind == "image":
-                if 0 < limit <= images:
+
+        def flush_text() -> None:
+            if pending_texts:
+                blocks.append(TextBlock("\n".join(pending_texts)))
+                pending_texts.clear()
+
+        for block in post_blocks:
+            if block.kind == "text":
+                if block.value:
+                    pending_texts.append(block.value)
+                continue
+            if block.kind in ("heading1", "heading2", "heading3"):
+                if block.value:
+                    flush_text()
+                    blocks.append(TextBlock(block.value, style=block.kind))
+                continue
+            if block.kind == "quote":
+                if block.value or block.extra:
+                    flush_text()
+                    blocks.append(QuoteBlock(text=block.value, label=block.extra, tone=block.tone))
+                continue
+            if block.kind == "code":
+                if block.value:
+                    flush_text()
+                    blocks.append(CodeBlock(code=block.value, language=block.extra))
+                continue
+            if block.kind == "table":
+                if block.headers or block.rows:
+                    flush_text()
+                    blocks.append(
+                        TableBlock(
+                            headers=block.headers,
+                            rows=block.rows,
+                            truncated_rows=block.truncated_rows,
+                        )
+                    )
+                continue
+            if block.kind == "image":
+                if not block.value or (0 < limit <= images):
                     continue
                 images += 1
-                if value in local_images:
-                    blocks.append(ImageBlock(path=local_images[value]))
-                continue
-            blocks.append(TextBlock(value))
+                caption = block.extra or None
+                if block.value in local_images:
+                    flush_text()
+                    blocks.append(ImageBlock(path=local_images[block.value], caption=caption))
+                elif allow_remote_images:
+                    flush_text()
+                    blocks.append(ImageBlock(url=block.value, caption=caption))
+
+        flush_text()
         return tuple(blocks)
 
     async def _get_nga_request(self) -> NgaRequest:
@@ -260,11 +301,11 @@ class NGAParser(BaseParser):
         url = req.canonical_url(tid, pid)
         response = await req.get(url)
         post = parse_post_html(response.text, page_url=url, pid=pid)
-        if not post.segments and not post.title:
+        if not post.blocks and not post.segments and not post.title:
             raise ParseException("NGA 页面未找到正文内容")
 
         contents: list[ContentItem] = []
-        image_urls = [value for kind, value in post.segments if kind == "image"]
+        image_urls = post.image_urls or [value for kind, value in post.segments if kind == "image"]
         for kind, value in post.segments:
             if kind == "image":
                 contents.extend(self._build_image_contents([value]))
@@ -289,10 +330,10 @@ class NGAParser(BaseParser):
         should_prepare_card = bool(parser_config.get_config("send_render_preview").data)
         local_images = await self._prepare_card_images(image_urls) if should_prepare_card else {}
         cover_path = local_images[image_urls[0]] if image_urls and image_urls[0] in local_images else None
-        blocks = (
-            self._build_card_blocks_from_local(post.segments, local_images)
-            if should_prepare_card
-            else build_card_blocks(post.segments, limit=self.card_image_limit)
+        blocks = self._build_card_blocks_from_local(
+            post.blocks,
+            local_images,
+            allow_remote_images=not should_prepare_card,
         )
 
         await self.send_info(

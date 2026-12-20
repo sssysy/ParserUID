@@ -19,7 +19,16 @@ from .models import TelegramPost, TelegramMedia
 from ...core.config import MAX_CARD_IMAGE_BLOCKS
 from ...core.models import Platform, ContentItem, TextContent
 from ...render.blocks import build_image_blocks
-from ...render.models import Author, Metric, ImageBlock, PreviewCard
+from ...render.models import (
+    Author,
+    Metric,
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    PreviewCard,
+)
 from ...core.exceptions import ParseException
 
 CHANNEL_PATTERN = r"(?P<channel>[A-Za-z][A-Za-z0-9_]{2,31})"
@@ -235,7 +244,15 @@ class TelegramParser(BaseParser):
 
     @staticmethod
     def _has_content(post: TelegramPost) -> bool:
-        return bool(post.text or post.sendable_media or post.media or post.preview or post.poll or post.buttons)
+        return bool(
+            post.text
+            or post.text_blocks
+            or post.sendable_media
+            or post.media
+            or post.preview
+            or post.poll
+            or post.buttons
+        )
 
     async def _send_description(self, post: TelegramPost) -> None:
         author = self._author(post)
@@ -263,19 +280,34 @@ class TelegramParser(BaseParser):
                 video_duration=(self._format_duration(video.duration) if video.duration > 0 else None),
             )
             return
+        blocks = self._card_blocks(post)
         await self.send_info(
             title="",
             card_type="common",
             author=author,
             cover_url=cover_url,
-            text=text,
+            text="" if post.text_blocks else text,
             timestamp=post.timestamp,
             url=self._post_url(post),
             extra_info=extra_info,
             metrics=metrics,
             repost=repost,
-            blocks=self._image_blocks(post),
+            blocks=blocks,
         )
+
+    @classmethod
+    def _card_blocks(cls, post: TelegramPost) -> tuple[CardBlock, ...]:
+        """有引用/代码块时按原文顺序构建正文块，并衔接图片块。"""
+        blocks: list[CardBlock] = []
+        for item in post.text_blocks:
+            if item.kind == "text":
+                blocks.append(TextBlock(item.text))
+            elif item.kind == "quote":
+                blocks.append(QuoteBlock(text=item.text))
+            elif item.kind == "code":
+                blocks.append(CodeBlock(code=item.text, language=item.language))
+        blocks.extend(cls._image_blocks(post))
+        return tuple(blocks)
 
     @staticmethod
     def _image_blocks(post: TelegramPost) -> tuple[ImageBlock, ...]:

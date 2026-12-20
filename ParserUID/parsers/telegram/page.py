@@ -19,6 +19,7 @@ from .models import (
     TelegramForward,
     TelegramPreview,
     TelegramReaction,
+    TelegramTextBlock,
     TelegramPollOption,
 )
 
@@ -139,7 +140,7 @@ def _parse_post(
     channel_info: dict[str, str | None],
 ) -> TelegramPost:
     bubble = message.select_one(".tgme_widget_message_bubble") or message
-    text = _post_text(bubble)
+    text, text_blocks = _post_text_and_blocks(bubble)
     media = _parse_media(bubble)
     preview = _parse_preview(message)
     reply = _parse_reply(message)
@@ -175,13 +176,112 @@ def _parse_post(
         buttons=buttons,
         reactions=reactions,
         unsupported_media=unsupported,
+        text_blocks=text_blocks,
     )
 
 
 _TEXT_BLOCK_TAGS = frozenset({"blockquote", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ol", "p", "pre", "ul"})
 
 
-def _extract_message_text(node: Tag) -> str:
+def _strip_leading_single_newline(value: str) -> str:
+    # 去除紧跟块级标签或 <br> 后的单次源码换行，避免引入多余空行。
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    matched = re.match(r"^[ \t]*\n", normalized)
+    return normalized[matched.end() :] if matched is not None else value
+
+
+class _TextAccumulator:
+    __slots__ = ("_parts", "_after_block", "_after_br")
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._after_block = False
+        self._after_br = False
+
+    def has_visible_text(self) -> bool:
+        return any(item.strip() for item in self._parts)
+
+    def ends_with_newline(self) -> bool:
+        for item in reversed(self._parts):
+            stripped = item.rstrip(" \t\r\f\v")
+            if stripped:
+                return stripped.endswith("\n")
+        return False
+
+    def append_text(self, raw: str) -> None:
+        if self._after_block or self._after_br:
+            trimmed = _strip_leading_single_newline(raw)
+            if trimmed != raw:
+                raw = trimmed
+                self._after_br = False
+                if not raw.strip():
+                    return
+                self._after_block = False
+            elif raw.strip():
+                self._after_block = False
+                self._after_br = False
+            else:
+                return
+        self._parts.append(raw)
+
+    def append_br(self) -> None:
+        if self._after_block:
+            self._after_block = False
+            self._after_br = True
+            return
+        self._parts.append("\n")
+        self._after_br = True
+
+    def append_block_text(self, value: str) -> None:
+        self._after_br = False
+        if self.has_visible_text() and not self.ends_with_newline():
+            self._parts.append("\n")
+        self._parts.append(value)
+        self._parts.append("\n")
+        self._after_block = True
+
+    def start_block(self) -> None:
+        self._after_block = False
+        self._after_br = False
+        if self.has_visible_text() and not self.ends_with_newline():
+            self._parts.append("\n")
+
+    def end_block(self) -> None:
+        self._after_br = False
+        if self.has_visible_text() and not self.ends_with_newline():
+            self._parts.append("\n")
+        self._after_block = True
+
+    def text(self) -> str:
+        return "".join(self._parts)
+
+    def clear(self) -> None:
+        self._parts.clear()
+        self._after_block = False
+        self._after_br = False
+
+
+def _extract_code_language(pre_node: Tag) -> str:
+    code_node = pre_node.find("code")
+    nodes = (code_node, pre_node) if isinstance(code_node, Tag) else (pre_node,)
+    for node in nodes:
+        for token in _class_tokens(node):
+            if token.startswith("language-"):
+                lang = token[len("language-") :].strip()
+                if lang:
+                    return lang
+            if token.startswith("lang-"):
+                lang = token[len("lang-") :].strip()
+                if lang:
+                    return lang
+        for attr_name in ("data-language", "data-lang"):
+            lang = _attr(node, attr_name)
+            if lang:
+                return lang
+    return ""
+
+
+def _extract_code_text(node: Tag) -> str:
     parts: list[str] = []
 
     def walk(current: Tag | NavigableString | Comment) -> None:
@@ -192,30 +292,184 @@ def _extract_message_text(node: Tag) -> str:
             return
         if not isinstance(current, Tag):
             return
-        name = (current.name or "").lower()
-        if name == "br":
+        if (current.name or "").lower() == "br":
             parts.append("\n")
             return
-        is_block = name in _TEXT_BLOCK_TAGS
-        if is_block and parts and not parts[-1].endswith("\n"):
-            parts.append("\n")
         for child in current.children:
             walk(child)
-        if is_block and parts and not parts[-1].endswith("\n"):
-            parts.append("\n")
 
     for child in node.children:
         walk(child)
-    return "".join(parts)
+    raw = "".join(parts)
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ").replace("\u200b", "")
+    return raw.strip("\n")
 
 
-def _post_text(bubble: Tag) -> str | None:
+def _extract_message_text(node: Tag) -> str:
+    acc = _TextAccumulator()
+
+    def walk(current: Tag | NavigableString | Comment) -> None:
+        if isinstance(current, Comment):
+            return
+        if isinstance(current, NavigableString):
+            acc.append_text(str(current))
+            return
+        if not isinstance(current, Tag):
+            return
+        name = (current.name or "").lower()
+        if name == "br":
+            acc.append_br()
+            return
+        if name == "pre":
+            code = _extract_code_text(current)
+            if code.strip():
+                acc.append_block_text(code)
+            return
+        if name == "blockquote":
+            quote = _clean_text(_extract_message_text(current))
+            if quote:
+                acc.append_block_text(quote)
+            return
+        is_block = name in _TEXT_BLOCK_TAGS
+        if is_block:
+            acc.start_block()
+        for child in current.children:
+            walk(child)
+        if is_block:
+            acc.end_block()
+
+    for child in node.children:
+        walk(child)
+    return acc.text()
+
+
+def _extract_text_blocks(node: Tag) -> tuple[TelegramTextBlock, ...]:
+    if node.find(("blockquote", "pre")) is None:
+        return ()
+    blocks: list[TelegramTextBlock] = []
+    pending = _TextAccumulator()
+
+    def flush_text() -> None:
+        text = _clean_text(pending.text())
+        pending.clear()
+        if text:
+            blocks.append(TelegramTextBlock(kind="text", text=text))
+
+    def append_quote(quote_node: Tag) -> None:
+        if quote_node.find("pre") is None:
+            quote = _clean_text(_extract_message_text(quote_node))
+            if quote:
+                flush_text()
+                blocks.append(TelegramTextBlock(kind="quote", text=quote))
+            return
+        quote_pending = _TextAccumulator()
+
+        def flush_quote() -> None:
+            quote = _clean_text(quote_pending.text())
+            quote_pending.clear()
+            if quote:
+                flush_text()
+                blocks.append(TelegramTextBlock(kind="quote", text=quote))
+
+        def walk_quote(current: Tag | NavigableString | Comment) -> None:
+            if isinstance(current, Comment):
+                return
+            if isinstance(current, NavigableString):
+                quote_pending.append_text(str(current))
+                return
+            if not isinstance(current, Tag):
+                return
+            name = (current.name or "").lower()
+            if name == "br":
+                quote_pending.append_br()
+                return
+            if name == "pre":
+                code = _extract_code_text(current)
+                if code.strip():
+                    flush_quote()
+                    flush_text()
+                    blocks.append(
+                        TelegramTextBlock(
+                            kind="code",
+                            text=code,
+                            language=_extract_code_language(current),
+                        )
+                    )
+                return
+            is_block = name in _TEXT_BLOCK_TAGS
+            if is_block:
+                quote_pending.start_block()
+            for child in current.children:
+                walk_quote(child)
+            if is_block:
+                quote_pending.end_block()
+
+        for child in quote_node.children:
+            walk_quote(child)
+        flush_quote()
+
+    def walk(current: Tag | NavigableString | Comment) -> None:
+        if isinstance(current, Comment):
+            return
+        if isinstance(current, NavigableString):
+            pending.append_text(str(current))
+            return
+        if not isinstance(current, Tag):
+            return
+        name = (current.name or "").lower()
+        if name == "br":
+            pending.append_br()
+            return
+        if name == "blockquote":
+            append_quote(current)
+            return
+        if name == "pre":
+            code = _extract_code_text(current)
+            if code.strip():
+                flush_text()
+                blocks.append(
+                    TelegramTextBlock(
+                        kind="code",
+                        text=code,
+                        language=_extract_code_language(current),
+                    )
+                )
+            return
+        is_block = name in _TEXT_BLOCK_TAGS
+        if is_block:
+            pending.start_block()
+        for child in current.children:
+            walk(child)
+        if is_block:
+            pending.end_block()
+
+    for child in node.children:
+        walk(child)
+    flush_text()
+    if not any(block.kind in {"quote", "code"} for block in blocks):
+        return ()
+    return tuple(blocks)
+
+
+def _post_text_node(bubble: Tag) -> Tag | None:
     node = bubble.select_one(".tgme_widget_message_text.js-message_text")
     if node is None:
         for candidate in bubble.select(".tgme_widget_message_text"):
             if "js-message_reply_text" not in _class_tokens(candidate):
                 node = candidate
                 break
+    return node
+
+
+def _post_text_and_blocks(bubble: Tag) -> tuple[str | None, tuple[TelegramTextBlock, ...]]:
+    node = _post_text_node(bubble)
+    if node is None:
+        return None, ()
+    return _clean_text(_extract_message_text(node)), _extract_text_blocks(node)
+
+
+def _post_text(bubble: Tag) -> str | None:
+    node = _post_text_node(bubble)
     return _clean_text(_extract_message_text(node)) if node is not None else None
 
 

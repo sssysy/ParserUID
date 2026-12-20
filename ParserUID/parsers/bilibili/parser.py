@@ -42,7 +42,9 @@ from .utils import (
 )
 from .models import (
     BiliUserCard,
+    BiliPostBlock,
     BiliVideoInfo,
+    BiliHeadingKind,
     BiliDynamicAuthor,
     BiliDynamicContent,
     BiliVideoSummaryResult,
@@ -67,8 +69,18 @@ from .ai_summary import AI_TOOLS
 from ...core.config import max_file_size_bytes
 from ...core.models import Platform, ContentItem, MediaContent
 from ...media.ffmpeg import merge_av
-from ...render.blocks import build_card_blocks, build_image_blocks
-from ...render.models import Author, Metric, Comment, PreviewCard
+from ...render.blocks import build_image_blocks
+from ...render.models import (
+    Author,
+    Metric,
+    Comment,
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    PreviewCard,
+)
 from ...core.exceptions import ParseException, FileSizeLimitException
 from ...core.text_utils import format_size_bytes
 from ...integrations.ai_models import AiToolSpec
@@ -112,6 +124,253 @@ def _string_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, str)]
+
+
+def _clean_paragraph_text(value: str) -> str:
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _clean_code_text(value: str) -> str:
+    text = value.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    return text if text.strip() else ""
+
+
+def _extract_text_container(value: object, *, preserve_indent: bool = False) -> str:
+    cleaner = _clean_code_text if preserve_indent else _clean_paragraph_text
+    if isinstance(value, str):
+        return cleaner(value)
+    if not isinstance(value, Mapping):
+        return ""
+    nodes = value["rich_text_nodes"] if "rich_text_nodes" in value else None
+    if not nodes and "nodes" in value:
+        nodes = value["nodes"]
+    extracted = extract_rich_text(nodes)
+    cleaned = cleaner(extracted)
+    if cleaned:
+        return cleaned
+    if "text" in value:
+        raw_text = value["text"]
+        if isinstance(raw_text, str):
+            return cleaner(raw_text)
+        if isinstance(raw_text, Mapping):
+            return _extract_text_container(raw_text, preserve_indent=preserve_indent)
+    return ""
+
+
+def _heading_kind_from_value(value: object) -> BiliHeadingKind | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        if value == 1:
+            return "heading1"
+        if value == 2:
+            return "heading2"
+        if value >= 3:
+            return "heading3"
+        return None
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {
+            "1",
+            "h1",
+            "heading1",
+            "heading_1",
+            "level1",
+            "para_type_heading1",
+            "para_type_heading_1",
+        }:
+            return "heading1"
+        if normalized in {
+            "2",
+            "h2",
+            "heading2",
+            "heading_2",
+            "level2",
+            "para_type_heading2",
+            "para_type_heading_2",
+        }:
+            return "heading2"
+        if normalized in {
+            "3",
+            "4",
+            "5",
+            "6",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "heading3",
+            "heading_3",
+            "level3",
+            "para_type_heading3",
+            "para_type_heading_3",
+        }:
+            return "heading3"
+    return None
+
+
+def _is_heading_para_type(para_type: object) -> bool:
+    if isinstance(para_type, bool):
+        return False
+    if isinstance(para_type, int):
+        return para_type == 8
+    if isinstance(para_type, str):
+        normalized = para_type.strip().lower()
+        return normalized in {"heading", "para_type_heading"} or _heading_kind_from_value(normalized) is not None
+    return False
+
+
+def _is_blockquote_para_type(para_type: object) -> bool:
+    if isinstance(para_type, bool):
+        return False
+    if isinstance(para_type, int):
+        return para_type == 4
+    if isinstance(para_type, str):
+        return para_type.strip().lower() in {"blockquote", "quote", "para_type_blockquote"}
+    return False
+
+
+def _is_code_para_type(para_type: object) -> bool:
+    if isinstance(para_type, bool):
+        return False
+    if isinstance(para_type, int):
+        return para_type == 7
+    if isinstance(para_type, str):
+        return para_type.strip().lower() in {"code", "para_type_code"}
+    return False
+
+
+def _resolve_heading_kind(paragraph: Mapping[str, object], heading: object) -> BiliHeadingKind:
+    candidates: list[object] = []
+    if isinstance(heading, Mapping):
+        for key in ("level", "heading_level", "para_type"):
+            if key in heading:
+                candidates.append(heading[key])
+    if "level" in paragraph:
+        candidates.append(paragraph["level"])
+    # 顶层整数 para_type（如 8）表示段落大类而非标题层级，仅识别字符串层级值。
+    if "para_type" in paragraph and isinstance(paragraph["para_type"], str):
+        candidates.append(paragraph["para_type"])
+    for candidate in candidates:
+        resolved = _heading_kind_from_value(candidate)
+        if resolved is not None:
+            return resolved
+    return "heading2"
+
+
+def _extract_blockquote_text(paragraph: Mapping[str, object]) -> str:
+    blockquote = paragraph["blockquote"] if "blockquote" in paragraph else None
+    text = _extract_text_container(blockquote)
+    if text:
+        return text
+    if isinstance(blockquote, Mapping) and "paragraphs" in blockquote:
+        sub_paragraphs = blockquote["paragraphs"]
+        if isinstance(sub_paragraphs, list):
+            lines: list[str] = []
+            for sub in sub_paragraphs:
+                if not isinstance(sub, Mapping):
+                    continue
+                sub_text = _extract_text_container(sub["text"] if "text" in sub else sub)
+                if sub_text:
+                    lines.append(sub_text)
+            if lines:
+                return "\n".join(lines)
+    if "text" in paragraph:
+        return _extract_text_container(paragraph["text"])
+    return ""
+
+
+def _extract_code_block(paragraph: Mapping[str, object]) -> tuple[str, str]:
+    code_obj = paragraph["code"] if "code" in paragraph else None
+    lang = ""
+    code_text = ""
+    if isinstance(code_obj, Mapping):
+        raw_lang = code_obj["lang"] if "lang" in code_obj else None
+        if not isinstance(raw_lang, str) and "language" in code_obj:
+            raw_lang = code_obj["language"]
+        if isinstance(raw_lang, str):
+            lang = raw_lang.strip()
+        if "content" in code_obj and isinstance(code_obj["content"], str):
+            code_text = _clean_code_text(code_obj["content"])
+        if not code_text:
+            code_text = _extract_text_container(code_obj, preserve_indent=True)
+    elif isinstance(code_obj, str):
+        code_text = _clean_code_text(code_obj)
+    if not code_text and "text" in paragraph:
+        code_text = _extract_text_container(paragraph["text"], preserve_indent=True)
+    return code_text, lang
+
+
+def _extract_list_text(list_obj: Mapping[str, object]) -> str:
+    items = list_obj["items"] if "items" in list_obj else None
+    if not isinstance(items, list):
+        return ""
+    style = list_obj["style"] if "style" in list_obj else None
+    is_ordered = not isinstance(style, bool) and style == 1
+    lines: list[str] = []
+    for index, item in enumerate(items, start=1):
+        line = _extract_text_container(item)
+        if not line:
+            continue
+        if is_ordered:
+            order = index
+            if isinstance(item, Mapping) and "order" in item:
+                raw_order = item["order"]
+                if isinstance(raw_order, int) and not isinstance(raw_order, bool) and raw_order > 0:
+                    order = raw_order
+            lines.append(f"{order}. {line}")
+        else:
+            lines.append(f"• {line}")
+    return "\n".join(lines)
+
+
+def _blocks_to_segments(blocks: Sequence[BiliPostBlock]) -> list[tuple[str, str]]:
+    segments: list[tuple[str, str]] = []
+    for block in blocks:
+        if block.kind == "image":
+            segments.append(("image", block.value))
+            continue
+        if segments and segments[-1][0] == "text":
+            segments[-1] = ("text", f"{segments[-1][1]}\n{block.value}")
+        else:
+            segments.append(("text", block.value))
+    return segments
+
+
+def _has_rich_blocks(blocks: Sequence[BiliPostBlock]) -> bool:
+    return any(block.kind in {"heading1", "heading2", "heading3", "quote", "code"} for block in blocks)
+
+
+def _build_post_card_blocks(
+    blocks: Sequence[BiliPostBlock],
+    *,
+    limit: int,
+    headers: Mapping[str, str] | None = None,
+) -> tuple[CardBlock, ...]:
+    result: list[CardBlock] = []
+    block_headers = dict(headers) if headers else {}
+    images = 0
+    for block in blocks:
+        if block.kind == "text":
+            result.append(TextBlock(block.value))
+        elif block.kind in ("heading1", "heading2", "heading3"):
+            result.append(TextBlock(block.value, style=block.kind))
+        elif block.kind == "quote":
+            result.append(QuoteBlock(text=block.value))
+        elif block.kind == "code":
+            result.append(CodeBlock(code=block.value, language=block.extra))
+        elif block.kind == "image":
+            if 0 < limit <= images:
+                continue
+            images += 1
+            result.append(
+                ImageBlock(
+                    url=block.value,
+                    caption=block.extra or None,
+                    headers=block_headers,
+                )
+            )
+    return tuple(result)
 
 
 class BilibiliParser(BaseParser):
@@ -1235,84 +1494,80 @@ class BilibiliParser(BaseParser):
         return extract_rich_text(value.get("rich_text_nodes") or value.get("nodes")) or str(value.get("text") or "")
 
     @staticmethod
-    def _extract_paragraph_text(paragraph: dict[str, object]) -> str:
-        text_obj = paragraph.get("text")
-        if isinstance(text_obj, dict):
-            t = extract_rich_text(text_obj.get("rich_text_nodes") or text_obj.get("nodes")) or str(
-                text_obj.get("text") or ""
-            )
-            if t.strip():
-                return t.strip()
-        elif isinstance(text_obj, str) and text_obj.strip():
-            return text_obj.strip()
+    def _extract_paragraph_blocks(paragraph: Mapping[str, object]) -> list[BiliPostBlock]:
+        blocks: list[BiliPostBlock] = []
+        para_type = paragraph["para_type"] if "para_type" in paragraph else None
+        heading = paragraph["heading"] if "heading" in paragraph else None
+        blockquote = paragraph["blockquote"] if "blockquote" in paragraph else None
+        code_obj = paragraph["code"] if "code" in paragraph else None
+        list_obj = paragraph["list"] if "list" in paragraph else None
 
-        list_obj = paragraph.get("list")
-        if isinstance(list_obj, dict):
-            items = list_obj.get("items")
-            if isinstance(items, list):
-                lines: list[str] = []
-                for it in items:
-                    if isinstance(it, dict):
-                        line = extract_rich_text(it.get("rich_text_nodes") or it.get("nodes")) or str(
-                            it.get("text") or ""
-                        )
-                        if line.strip():
-                            lines.append(f"• {line.strip()}")
-                if lines:
-                    return "\n".join(lines)
+        if heading is not None or _is_heading_para_type(para_type):
+            heading_text = _extract_text_container(heading)
+            if not heading_text and "text" in paragraph:
+                heading_text = _extract_text_container(paragraph["text"])
+            if heading_text:
+                blocks.append(BiliPostBlock(_resolve_heading_kind(paragraph, heading), heading_text))
+        elif blockquote is not None or _is_blockquote_para_type(para_type):
+            quote_text = _extract_blockquote_text(paragraph)
+            if quote_text:
+                blocks.append(BiliPostBlock("quote", quote_text))
+        elif code_obj is not None or _is_code_para_type(para_type):
+            code_text, lang = _extract_code_block(paragraph)
+            if code_text:
+                blocks.append(BiliPostBlock("code", code_text, lang))
+        elif isinstance(list_obj, Mapping):
+            list_text = _extract_list_text(list_obj)
+            if list_text:
+                blocks.append(BiliPostBlock("text", list_text))
+        elif "text" in paragraph:
+            plain_text = _extract_text_container(paragraph["text"])
+            if plain_text:
+                blocks.append(BiliPostBlock("text", plain_text))
 
-        for key in ("heading", "blockquote", "code"):
-            sub = paragraph.get(key)
-            if isinstance(sub, dict):
-                sub_t = extract_rich_text(sub.get("rich_text_nodes") or sub.get("nodes")) or str(sub.get("text") or "")
-                if sub_t.strip():
-                    return sub_t.strip()
-            elif isinstance(sub, str) and sub.strip():
-                return sub.strip()
-        return ""
+        pic = paragraph["pic"] if "pic" in paragraph else None
+        if isinstance(pic, Mapping) and "pics" in pic:
+            raw_pics = pic["pics"]
+            if isinstance(raw_pics, list):
+                for item in raw_pics:
+                    if not isinstance(item, Mapping) or "url" not in item:
+                        continue
+                    url = item["url"]
+                    if isinstance(url, str) and is_allowed_media_host(url):
+                        blocks.append(BiliPostBlock("image", normalize_url(url)))
+        return blocks
 
     @staticmethod
     def _dynamic_content(
         modules: dict[str, dict[str, object]],
-    ) -> tuple[str, list[str], list[tuple[str, str]]]:
-        all_texts: list[str] = []
+    ) -> tuple[str, list[str], list[tuple[str, str]], list[BiliPostBlock]]:
         images: list[str] = []
-        segments: list[tuple[str, str]] = []
-        pending_texts: list[str] = []
+        blocks: list[BiliPostBlock] = []
 
-        def flush_pending() -> None:
-            if pending_texts:
-                combined = "\n".join(pending_texts).strip()
-                pending_texts.clear()
-                if combined:
-                    segments.append(("text", combined))
+        def push_block(block: BiliPostBlock) -> None:
+            if block.kind == "text":
+                if blocks and blocks[-1].kind == "text":
+                    blocks[-1] = BiliPostBlock("text", f"{blocks[-1].value}\n{block.value}")
+                else:
+                    blocks.append(block)
+                return
+            if block.kind == "image" and block.value not in images:
+                images.append(block.value)
+            blocks.append(block)
 
-        content = modules.get("module_content")
-        if content is not None:
-            paragraphs = content.get("paragraphs")
+        content = modules["module_content"] if "module_content" in modules else None
+        if content is not None and "paragraphs" in content:
+            paragraphs = content["paragraphs"]
             if isinstance(paragraphs, list):
                 for paragraph in paragraphs:
-                    if not isinstance(paragraph, dict):
+                    if not isinstance(paragraph, Mapping):
                         continue
-                    text = BilibiliParser._extract_paragraph_text(paragraph)
-                    if text:
-                        all_texts.append(text)
-                        pending_texts.append(text)
-                    pic = paragraph.get("pic")
-                    if isinstance(pic, dict):
-                        flush_pending()
-                        for item in pic.get("pics") or []:
-                            if not isinstance(item, dict):
-                                continue
-                            url = item.get("url")
-                            if isinstance(url, str) and is_allowed_media_host(url):
-                                normalized = normalize_url(url)
-                                if normalized not in images:
-                                    images.append(normalized)
-                                segments.append(("image", normalized))
-                flush_pending()
+                    for block in BilibiliParser._extract_paragraph_blocks(paragraph):
+                        push_block(block)
 
-        return "\n".join(all_texts), images, segments
+        segments = _blocks_to_segments(blocks)
+        all_texts = [value for kind, value in segments if kind == "text"]
+        return "\n".join(all_texts), images, segments, blocks
 
     def _build_dynamic(self, item: dict[str, object], ident: str) -> BiliDynamicContent:
         modules = self._dynamic_modules(item.get("modules"))
@@ -1335,7 +1590,7 @@ class BilibiliParser(BaseParser):
         if isinstance(title_data, dict):
             title = title or str(title_data.get("text") or "")
         dynamic_data = modules.get("module_dynamic")
-        text, images, segments = self._dynamic_content(modules)
+        text, images, segments, blocks = self._dynamic_content(modules)
         cover: str | None = None
         url = f"https://t.bilibili.com/{ident}"
         top_data = modules.get("module_top")
@@ -1359,6 +1614,7 @@ class BilibiliParser(BaseParser):
                 text = text or desc_text
                 if desc_text and not segments:
                     segments.append(("text", desc_text))
+                    blocks.append(BiliPostBlock("text", desc_text))
             major = dynamic_data.get("major")
             if isinstance(major, dict):
                 draw = major.get("draw")
@@ -1371,6 +1627,7 @@ class BilibiliParser(BaseParser):
                                 if normalized not in images:
                                     images.append(normalized)
                                     segments.append(("image", normalized))
+                                    blocks.append(BiliPostBlock("image", normalized))
                 archive = major.get("archive")
                 if isinstance(archive, dict):
                     title = title or str(archive.get("title") or "")
@@ -1390,6 +1647,7 @@ class BilibiliParser(BaseParser):
                         text = text or opus_summary
                         if opus_summary and not segments:
                             segments.append(("text", opus_summary))
+                            blocks.append(BiliPostBlock("text", opus_summary))
                     for pic in opus_data.get("pics", []):
                         if isinstance(pic, dict) and isinstance(pic.get("url"), str):
                             source = pic["url"]
@@ -1398,6 +1656,7 @@ class BilibiliParser(BaseParser):
                                 if normalized not in images:
                                     images.append(normalized)
                                     segments.append(("image", normalized))
+                                    blocks.append(BiliPostBlock("image", normalized))
                 article = major.get("article")
                 if isinstance(article, dict):
                     is_article = True
@@ -1456,6 +1715,7 @@ class BilibiliParser(BaseParser):
             orig=orig_dynamic,
             segments=segments,
             is_article=is_article,
+            blocks=blocks,
         )
         return dynamic
 
@@ -1468,17 +1728,37 @@ class BilibiliParser(BaseParser):
         )
         nested_repost = self._build_repost_card(orig.orig) if orig.orig is not None else None
         timestamp = format_dynamic_time(orig.author.timestamp)
+        cover_url = next(iter(orig.images), orig.cover)
+        orig_blocks = list(orig.blocks)
+        if orig.is_article and cover_url is not None:
+            if cover_url not in (block.value for block in orig_blocks if block.kind == "image"):
+                orig_blocks.insert(0, BiliPostBlock("image", cover_url))
+        use_structured_blocks = bool(orig_blocks) and (_has_rich_blocks(orig_blocks) or orig.is_article)
+        blocks = (
+            _build_post_card_blocks(
+                orig_blocks,
+                limit=self.card_image_limit,
+                headers=self.media_headers,
+            )
+            if use_structured_blocks
+            else build_image_blocks(
+                orig.images,
+                limit=self.card_image_limit,
+                headers=self.media_headers,
+            )
+        )
+        has_text_blocks = any(not isinstance(block, ImageBlock) for block in blocks)
         return PreviewCard(
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
             title=orig.title or "原动态",
-            text=orig.text or orig.title or "",
+            text="" if has_text_blocks else (orig.text or orig.title or ""),
             author=author,
             source_url=orig.url or None,
-            cover_url=next(iter(orig.images), orig.cover),
+            cover_url=cover_url,
             repost=nested_repost,
-            blocks=build_image_blocks(orig.images, limit=self.card_image_limit),
+            blocks=blocks,
             metrics=tuple(orig.metrics),
             timestamp=timestamp,
         )
@@ -1492,22 +1772,37 @@ class BilibiliParser(BaseParser):
         )
         repost = self._build_repost_card(dynamic.orig) if dynamic.orig is not None else None
         segments = list(dynamic.segments)
+        post_blocks = list(dynamic.blocks)
         cover_url = dynamic.cover or next(iter(dynamic.images), None)
         if dynamic.is_article and cover_url is not None:
             if cover_url not in (value for kind, value in segments if kind == "image"):
                 segments.insert(0, ("image", cover_url))
+            if cover_url not in (block.value for block in post_blocks if block.kind == "image"):
+                post_blocks.insert(0, BiliPostBlock("image", cover_url))
         has_mixed_segments = any(k == "image" for k, _ in segments) and any(k == "text" for k, _ in segments)
         use_ordered_segments = bool(segments) and (has_mixed_segments or dynamic.is_article)
-        blocks = (
-            build_card_blocks(segments, limit=self.card_image_limit)
-            if use_ordered_segments
-            else build_image_blocks(dynamic.images, limit=self.card_image_limit)
+        use_structured_blocks = bool(post_blocks) and (
+            _has_rich_blocks(post_blocks) or has_mixed_segments or dynamic.is_article
         )
+        blocks = (
+            _build_post_card_blocks(
+                post_blocks,
+                limit=self.card_image_limit,
+                headers=self.media_headers,
+            )
+            if use_structured_blocks
+            else build_image_blocks(
+                dynamic.images,
+                limit=self.card_image_limit,
+                headers=self.media_headers,
+            )
+        )
+        has_text_blocks = any(not isinstance(block, ImageBlock) for block in blocks)
         await self.send_info(
             card_type="common",
             title=dynamic.title or "哔哩哔哩动态",
             author=author,
-            text="" if has_mixed_segments else (dynamic.text or ""),
+            text="" if has_text_blocks else (dynamic.text or ""),
             cover_url=cover_url,
             blocks=blocks,
             url=dynamic.url,

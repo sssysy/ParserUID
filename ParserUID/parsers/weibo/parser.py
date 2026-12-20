@@ -8,7 +8,7 @@ import time
 import asyncio
 from typing import ClassVar
 from urllib.parse import unquote, parse_qs, urlparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import httpx
 import msgspec
@@ -25,14 +25,18 @@ from .models import (
     format_weibo_timestamp,
 )
 from ..config import ParserItemConfig
-from .content import comment_text, clean_status_text, parse_article_blocks
-from ...core.models import Platform, ContentItem
+from .content import ArticleBlock, comment_text, clean_status_text, parse_article_blocks
+from ...core.models import Platform, ContentItem, TextContent
 from ...render.blocks import build_card_blocks
 from ...render.models import (
     Author,
     Metric,
     Comment,
     CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
     PreviewCard,
     CommentReply,
 )
@@ -145,6 +149,39 @@ def _status_blocks(status: WeiboStatus, *, limit: int) -> tuple[CardBlock, ...]:
         [("image", pic.image_url) for pic in status.pics],
         limit=limit,
     )
+
+
+def _article_card_blocks(
+    blocks: Sequence[ArticleBlock],
+    *,
+    limit: int,
+    headers: Mapping[str, str],
+) -> tuple[CardBlock, ...]:
+    """将微博头条文章结构化块直接映射为卡片正文块。"""
+    result: list[CardBlock] = []
+    block_headers = dict(headers)
+    images = 0
+    for block in blocks:
+        if block.kind == "text":
+            result.append(TextBlock(block.value))
+        elif block.kind in ("heading1", "heading2", "heading3"):
+            result.append(TextBlock(block.value, style=block.kind))
+        elif block.kind == "quote":
+            result.append(QuoteBlock(text=block.value))
+        elif block.kind == "code":
+            result.append(CodeBlock(code=block.value))
+        elif block.kind == "image":
+            if 0 < limit <= images:
+                continue
+            images += 1
+            result.append(
+                ImageBlock(
+                    url=block.value,
+                    caption=block.caption or None,
+                    headers=block_headers,
+                )
+            )
+    return tuple(result)
 
 
 class WeiboParser(BaseParser):
@@ -625,6 +662,36 @@ class WeiboParser(BaseParser):
             ]
         )
 
+    def _article_contents(self, blocks: Sequence[ArticleBlock]) -> list[ContentItem]:
+        contents: list[ContentItem] = []
+        pending_texts: list[str] = []
+
+        def flush_text() -> None:
+            if not pending_texts:
+                return
+            merged = "\n".join(pending_texts).strip()
+            pending_texts.clear()
+            if merged:
+                contents.append(TextContent(merged))
+
+        for block in blocks:
+            if block.kind == "image":
+                if not block.value:
+                    continue
+                flush_text()
+                contents.extend(
+                    self.create_image_contents(
+                        [block.value],
+                        headers=self.media_headers,
+                        proxy=self.proxy,
+                    )
+                )
+                continue
+            if block.value:
+                pending_texts.append(block.value)
+        flush_text()
+        return contents
+
     async def parse_article(self, article_id: str) -> Sequence[ContentItem]:
         payload = await self._request_json(
             "https://card.weibo.com/article/m/aj/detail",
@@ -640,10 +707,7 @@ class WeiboParser(BaseParser):
         title = str(data.get("title") or "") or "微博文章"
         html_content = str(data.get("content") or "")
         blocks, text = parse_article_blocks(html_content)
-        contents: list[ContentItem] = []
-        for kind, value in blocks:
-            if kind == "image" and value:
-                contents.extend(self.create_image_contents([value], headers=self.media_headers, proxy=self.proxy))
+        contents = self._article_contents(blocks)
         user = data.get("userinfo") if isinstance(data.get("userinfo"), dict) else {}
         author = self.create_author(
             str(user.get("screen_name") or "微博用户"),
@@ -651,21 +715,24 @@ class WeiboParser(BaseParser):
             uid=str(user.get("id") or "") or None,
         )
         metrics = _metrics(("阅读", data.get("read_count")))
-        cover = next((value for kind, value in blocks if kind == "image"), None)
+        cover = next((block.value for block in blocks if block.kind == "image" and block.value), None)
         timestamp = format_weibo_timestamp(parse_weibo_timestamp(data.get("create_at_unix")))
+        card_blocks = _article_card_blocks(
+            blocks,
+            limit=self.card_image_limit,
+            headers=self.media_headers,
+        )
         await self.send_info(
             title=title,
             card_type="common",
             author=author,
             cover_url=cover,
-            text=text,
+            cover_headers=self.media_headers if cover else None,
+            text="" if card_blocks else text,
             url=str(data.get("url") or f"https://weibo.com/ttarticle/p/show?id={article_id}"),
             metrics=metrics,
             timestamp=timestamp,
-            blocks=build_card_blocks(
-                [(kind, value or "") for kind, value in blocks],
-                limit=self.card_image_limit,
-            ),
+            blocks=card_blocks,
         )
         return self.result(contents)
 

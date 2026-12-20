@@ -60,9 +60,9 @@ def tweet_contents(
             pending_text.clear()
 
         for block in tweet.article_blocks:
-            if block.kind == "text" and block.text:
-                pending_text.append(block.text)
-            elif block.media is not None:
+            if block.kind == "media":
+                if block.media is None:
+                    continue
                 item = media_content(
                     block.media,
                     create_image=create_image,
@@ -72,6 +72,8 @@ def tweet_contents(
                 if item is not None:
                     flush_text()
                     contents.append(item)
+            elif block.text:
+                pending_text.append(block.text)
         flush_text()
     elif translation:
         contents.append(TextContent(f"Grok 翻译：\n{translation}"))
@@ -96,7 +98,7 @@ def description_contents(tweet: XTweet, *, translation: str = "") -> list[str]:
     lines: list[str] = []
     if tweet.article_blocks:
         for block in tweet.article_blocks:
-            if block.kind == "text" and block.text:
+            if block.kind != "media" and block.text:
                 lines.append(block.text)
     elif tweet.text:
         lines.append(tweet.text)

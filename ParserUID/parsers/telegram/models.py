@@ -1,6 +1,16 @@
 from __future__ import annotations
 
+from typing import Literal
 from dataclasses import dataclass
+
+TelegramTextBlockKind = Literal["text", "quote", "code"]
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramTextBlock:
+    kind: TelegramTextBlockKind
+    text: str
+    language: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +99,7 @@ class TelegramPost:
     buttons: tuple[TelegramButton, ...]
     reactions: tuple[TelegramReaction, ...]
     unsupported_media: bool
+    text_blocks: tuple[TelegramTextBlock, ...] = ()
 
     @property
     def sendable_media(self) -> tuple[TelegramMedia, ...]:

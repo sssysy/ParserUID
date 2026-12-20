@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import html
+from typing import Literal, TypeAlias
 from datetime import datetime
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 from collections.abc import Sequence
 
@@ -22,16 +24,28 @@ from ...render.models import Comment, CommentReply
 from ...core.exceptions import ParseException
 from ...core.text_utils import format_num
 
+FeedBlockKind: TypeAlias = Literal["text", "heading1", "heading2", "heading3", "quote", "code"]
+HeadingKind: TypeAlias = Literal["heading1", "heading2", "heading3"]
+
 _NEXT_DATA_RE = re.compile(
     r'<script[^>]*id=["\']__NEXT_DATA__["\'][^>]*>\s*(.*?)\s*</script>',
     re.IGNORECASE | re.DOTALL,
 )
-_NEWLINE_TAGS = frozenset({"br", "p", "div", "li", "blockquote"})
+_BLOCK_BREAK_TAGS = frozenset({"p", "div", "li", "ul", "ol"})
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _IGNORED_TAGS = frozenset({"script", "style", "noscript"})
 _WHITESPACE_RE = re.compile(r"[ \t\f\v]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _BROKEN_NBSP_RE = re.compile(r"(?m)^\s*xa0\s*$")
 _MEDIA_HOSTS = frozenset({"coolapk.com", "coolapk1s.com"})
+
+
+@dataclass(frozen=True, slots=True)
+class FeedBlock:
+    """酷安富文本解析出的结构化正文块。"""
+
+    kind: FeedBlockKind
+    value: str
 
 
 def _extract_next_data(page_html: str) -> str:
@@ -78,38 +92,177 @@ def _anchor_text(element: Tag, base_url: str) -> str:
     return f"{label} ({resolved})" if label else resolved
 
 
-def _walk_html(node: BeautifulSoup | PageElement, parts: list[str]) -> None:
+def _ensure_newline(parts: list[str]) -> None:
+    if parts and not "".join(parts).rstrip(" \t\r\f\v").endswith("\n"):
+        parts.append("\n")
+
+
+def _append_text_node(node: NavigableString, parts: list[str]) -> None:
+    text = html.unescape(str(node))
+    if not text.strip() and (not parts or "".join(parts).rstrip(" \t\r\f\v").endswith("\n")):
+        return
+    parts.append(text)
+
+
+def _heading_kind(tag_name: str) -> HeadingKind:
+    if tag_name == "h1":
+        return "heading1"
+    if tag_name == "h2":
+        return "heading2"
+    return "heading3"
+
+
+def _clean_text(value: str) -> str:
+    text = value.replace("\u200b", "").replace("\xa0", " ")
+    text = _BROKEN_NBSP_RE.sub("", text)
+    text = _WHITESPACE_RE.sub(" ", text)
+    text = "\n".join(line.strip() for line in text.splitlines())
+    return _MULTI_NEWLINE_RE.sub("\n\n", text).strip()
+
+
+def _clean_code(value: str) -> str:
+    text = value.replace("\u200b", "").replace("\xa0", " ")
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+
+
+def _walk_text_parts(node: BeautifulSoup | PageElement, parts: list[str]) -> None:
+    if isinstance(node, HtmlComment):
+        return
+    if isinstance(node, NavigableString):
+        _append_text_node(node, parts)
+        return
+    if not isinstance(node, Tag):
+        return
+    name = (node.name or "").lower()
+    if name in _IGNORED_TAGS:
+        return
+    if name == "br":
+        parts.append("\n")
+        return
+    if name == "img":
+        parts.append(_attribute_text(node.get("alt")))
+        return
+    if name == "a":
+        parts.append(_anchor_text(node, "https://www.coolapk.com/"))
+        return
+    is_break = name in _BLOCK_BREAK_TAGS or name in _HEADING_TAGS or name == "blockquote"
+    if is_break:
+        _ensure_newline(parts)
+    for child in node.children:
+        _walk_text_parts(child, parts)
+    if is_break:
+        _ensure_newline(parts)
+
+
+def _walk_code_parts(node: BeautifulSoup | PageElement, parts: list[str]) -> None:
     if isinstance(node, HtmlComment):
         return
     if isinstance(node, NavigableString):
         parts.append(html.unescape(str(node)))
         return
-    if not isinstance(node, Tag) or node.name in _IGNORED_TAGS:
+    if not isinstance(node, Tag):
         return
-    if node.name in _NEWLINE_TAGS:
+    name = (node.name or "").lower()
+    if name in _IGNORED_TAGS:
+        return
+    if name == "br":
         parts.append("\n")
-    if node.name == "img":
-        parts.append(_attribute_text(node.get("alt")))
-        return
-    if node.name == "a":
-        parts.append(_anchor_text(node, "https://www.coolapk.com/"))
         return
     for child in node.children:
-        _walk_html(child, parts)
+        _walk_code_parts(child, parts)
+
+
+def _flush_text_block(blocks: list[FeedBlock], text_parts: list[str]) -> None:
+    if not text_parts:
+        return
+    text = _clean_text("".join(text_parts))
+    text_parts.clear()
+    if text:
+        blocks.append(FeedBlock("text", text))
+
+
+def _walk_blocks(
+    node: BeautifulSoup | PageElement,
+    blocks: list[FeedBlock],
+    text_parts: list[str],
+) -> None:
+    if isinstance(node, HtmlComment):
+        return
+    if isinstance(node, NavigableString):
+        _append_text_node(node, text_parts)
+        return
+    if not isinstance(node, Tag):
+        return
+    name = (node.name or "").lower()
+    if name in _IGNORED_TAGS:
+        return
+    if name == "pre":
+        code_parts: list[str] = []
+        for child in node.children:
+            _walk_code_parts(child, code_parts)
+        code = _clean_code("".join(code_parts))
+        if code.strip():
+            _flush_text_block(blocks, text_parts)
+            blocks.append(FeedBlock("code", code))
+        return
+    if name == "blockquote":
+        quote_parts: list[str] = []
+        for child in node.children:
+            _walk_text_parts(child, quote_parts)
+        quote = _clean_text("".join(quote_parts))
+        if quote:
+            _flush_text_block(blocks, text_parts)
+            blocks.append(FeedBlock("quote", quote))
+        return
+    if name in _HEADING_TAGS:
+        heading_parts: list[str] = []
+        for child in node.children:
+            _walk_text_parts(child, heading_parts)
+        heading = _clean_text("".join(heading_parts))
+        if heading:
+            _flush_text_block(blocks, text_parts)
+            blocks.append(FeedBlock(_heading_kind(name), heading))
+        return
+    if name == "br":
+        text_parts.append("\n")
+        return
+    if name == "img":
+        text_parts.append(_attribute_text(node.get("alt")))
+        return
+    if name == "a":
+        text_parts.append(_anchor_text(node, "https://www.coolapk.com/"))
+        return
+    is_break = name in _BLOCK_BREAK_TAGS
+    if is_break:
+        _ensure_newline(text_parts)
+    for child in node.children:
+        _walk_blocks(child, blocks, text_parts)
+    if is_break:
+        _ensure_newline(text_parts)
+
+
+def html_to_blocks(value: str) -> tuple[FeedBlock, ...]:
+    """把酷安富文本解析为保留块级语义的结构化正文块。"""
+    if not value.strip():
+        return ()
+    soup = BeautifulSoup(value, "html.parser")
+    blocks: list[FeedBlock] = []
+    text_parts: list[str] = []
+    for child in soup.children:
+        _walk_blocks(child, blocks, text_parts)
+    _flush_text_block(blocks, text_parts)
+    return tuple(blocks)
 
 
 def html_to_text(value: str) -> str:
     """把酷安富文本转换为保留段落结构的纯文本。"""
-    if not value.strip():
-        return ""
-    soup = BeautifulSoup(value, "html.parser")
-    parts: list[str] = []
-    _walk_html(soup, parts)
-    text = "".join(parts).replace("\u200b", "").replace("\xa0", " ")
-    text = _BROKEN_NBSP_RE.sub("", text)
-    text = _WHITESPACE_RE.sub(" ", text)
-    text = "\n".join(line.strip() for line in text.splitlines())
-    return _MULTI_NEWLINE_RE.sub("\n\n", text).strip()
+    blocks = html_to_blocks(value)
+    return "\n".join(block.value for block in blocks)
+
+
+def feed_blocks(feed: CoolapkFeed) -> tuple[FeedBlock, ...]:
+    """返回主帖的结构化正文块。"""
+    return html_to_blocks(feed.message)
 
 
 def feed_text(feed: CoolapkFeed) -> str:

@@ -13,11 +13,19 @@ from .game import (
     build_game_content_from_info,
 )
 from ..base import BaseParser, handle
-from .content import PostContent, build_post_content
+from .content import PostBlock, PostContent, build_post_content
 from .request import XiaoheiheClient
 from ...core.models import Platform, ContentItem, TextContent
-from ...render.blocks import build_card_blocks, build_image_blocks
-from ...render.models import CardBlock, TextBlock, BadgeRowBlock, KeyValueBlock
+from ...render.blocks import build_image_blocks
+from ...render.models import (
+    CardBlock,
+    CodeBlock,
+    TextBlock,
+    ImageBlock,
+    QuoteBlock,
+    BadgeRowBlock,
+    KeyValueBlock,
+)
 from ...core.exceptions import ParseException
 from ...delivery.models import DeliveryPlan
 
@@ -147,10 +155,7 @@ class XiaoheiheParser(BaseParser):
             description=content.author_description,
             uid=content.author_uid,
         )
-        blocks = build_card_blocks(
-            [(kind, value) for kind, value, _ in content.segments if kind in {"text", "image", "live"}],
-            limit=self.card_image_limit,
-        )
+        blocks = _build_post_card_blocks(content.blocks, limit=self.card_image_limit)
         card_text = (
             (content.body_text or content.description or "")
             if content.video_url
@@ -218,6 +223,31 @@ class XiaoheiheParser(BaseParser):
             headers=self.headers,
             proxy=self.proxy,
         )
+
+
+def _build_post_card_blocks(
+    blocks: Sequence[PostBlock],
+    *,
+    limit: int,
+) -> tuple[CardBlock, ...]:
+    result: list[CardBlock] = []
+    images = 0
+    for block in blocks:
+        if block.kind == "text":
+            result.append(TextBlock(block.value))
+        elif block.kind in ("heading1", "heading2", "heading3"):
+            result.append(TextBlock(block.value, style=block.kind))
+        elif block.kind == "quote":
+            result.append(QuoteBlock(text=block.value))
+        elif block.kind == "code":
+            result.append(CodeBlock(code=block.value))
+        elif block.kind in ("image", "live"):
+            if 0 < limit <= images:
+                continue
+            images += 1
+            caption = block.extra or None if block.kind == "image" else None
+            result.append(ImageBlock(url=block.value, caption=caption))
+    return tuple(result)
 
 
 def _steam_appid(game: dict[str, object], fallback: str) -> int | None:

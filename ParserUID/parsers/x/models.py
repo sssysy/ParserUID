@@ -14,10 +14,14 @@ _MEDIA_TRAILING_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _WHITESPACE_RE = re.compile(r"[ \t]+\n")
+_FENCED_CODE_RE = re.compile(
+    r"^(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\n`~]*)[ \t]*\n(?P<body>[\s\S]*?)\n?(?P=fence)\s*$"
+)
 _AGE_RESTRICTED_MARKERS = ("age-restricted", "age restricted", "18+", "adult content")
 _SENSITIVE_MARKERS = ("sensitive", "content warning", "nsfw")
 
 UnavailableReason = Literal["not_found", "deleted", "protected", "sensitive", "age_restricted", "unavailable"]
+ArticleBlockKind = Literal["text", "heading1", "heading2", "heading3", "quote", "code", "media"]
 
 
 class XUnavailableError(ValueError):
@@ -40,6 +44,10 @@ def _list(value: object) -> list[object]:
 
 def _string(value: object) -> str:
     return str(value or "").strip()
+
+
+def _raw_string(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def _int(value: object) -> int:
@@ -152,9 +160,11 @@ class XLinkCard:
 
 @dataclass(frozen=True, slots=True)
 class XArticleBlock:
-    kind: str
+    kind: ArticleBlockKind
     text: str = ""
     media: XMedia | None = None
+    language: str = ""
+    caption: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -511,6 +521,61 @@ def _article_media(media: dict[str, object]) -> XMedia | None:
     )
 
 
+def _clean_article_text(value: str) -> str:
+    return re.sub(r"\n{3,}", "\n\n", _clean_text(value))
+
+
+def _clean_code(value: str) -> str:
+    return html.unescape(value.replace("\xa0", " ")).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _article_heading_kind(block_type: str) -> Literal["heading1", "heading2", "heading3"] | None:
+    if block_type == "header-one":
+        return "heading1"
+    if block_type == "header-two":
+        return "heading2"
+    if block_type in {"header-three", "header-four", "header-five", "header-six"}:
+        return "heading3"
+    return None
+
+
+def _markdown_entity_block(raw_markdown: str) -> XArticleBlock | None:
+    normalized = _clean_code(raw_markdown).strip()
+    if not normalized:
+        return None
+    matched = _FENCED_CODE_RE.match(normalized)
+    if matched is not None:
+        code = matched.group("body").strip("\n")
+        if not code.strip():
+            return None
+        lang_parts = matched.group("lang").strip().split()
+        language = lang_parts[0] if lang_parts else ""
+        return XArticleBlock(kind="code", text=code, language=language)
+    cleaned = _clean_article_text(normalized)
+    return XArticleBlock(kind="text", text=cleaned) if cleaned else None
+
+
+def _entity_media_items(
+    entity: dict[str, object],
+    media_by_id: dict[str, XMedia],
+) -> list[tuple[XMedia, str]]:
+    data = _dict(entity.get("data"))
+    entity_caption = _clean_article_text(_string(data.get("caption")))
+    resolved: list[tuple[XMedia, str]] = []
+    for entry in _list(data.get("mediaItems")):
+        entry_dict = _dict(entry)
+        media_id = _string(entry_dict.get("mediaId")) or _string(entry_dict.get("media_id"))
+        media_obj = media_by_id.get(media_id)
+        if media_obj is None:
+            continue
+        entry_caption = _clean_article_text(_string(entry_dict.get("caption")))
+        resolved.append((media_obj, entry_caption))
+    if resolved and entity_caption and not resolved[-1][1]:
+        last_media, _ = resolved[-1]
+        resolved[-1] = (last_media, entity_caption)
+    return resolved
+
+
 def _article_blocks(
     tweet: dict[str, object],
 ) -> tuple[tuple[XArticleBlock, ...], str, str]:
@@ -522,11 +587,15 @@ def _article_blocks(
     cover = _original_image_url(
         _string(_dict(_dict(_dict(result.get("cover_media")).get("media_info"))).get("original_img_url"))
     )
-    media_by_id = {
-        _string(_dict(item).get("media_id")): _article_media(_dict(item))
-        for item in _list(result.get("media_entities"))
-        if _string(_dict(item).get("media_id"))
-    }
+    media_by_id: dict[str, XMedia] = {}
+    for item in _list(result.get("media_entities")):
+        item_dict = _dict(item)
+        media_id = _string(item_dict.get("media_id"))
+        if not media_id:
+            continue
+        parsed_media = _article_media(item_dict)
+        if parsed_media is not None:
+            media_by_id[media_id] = parsed_media
     content_state = _dict(result.get("content_state"))
     raw_entities = content_state.get("entityMap")
     if isinstance(raw_entities, dict):
@@ -535,45 +604,181 @@ def _article_blocks(
         entities = {str(_dict(item).get("key")): _dict(_dict(item).get("value")) for item in _list(raw_entities)}
 
     blocks: list[XArticleBlock] = []
-    pending: list[str] = []
+    pending_text: list[str] = []
+    pending_blank = False
+    pending_quote: list[str] = []
+    pending_quote_blank = False
+    pending_code: list[str] = []
+    pending_code_lang = ""
+    ordered_index = 0
 
-    def flush() -> None:
-        text = _clean_text("\n".join(pending))
-        pending.clear()
-        if text:
-            blocks.append(XArticleBlock(kind="text", text=text))
+    def flush_text() -> None:
+        nonlocal pending_blank
+        if pending_text:
+            text = re.sub(r"\n{3,}", "\n\n", "\n".join(pending_text)).strip()
+            pending_text.clear()
+            if text:
+                blocks.append(XArticleBlock(kind="text", text=text))
+        pending_blank = False
+
+    def flush_quote() -> None:
+        nonlocal pending_quote_blank
+        if pending_quote:
+            text = re.sub(r"\n{3,}", "\n\n", "\n".join(pending_quote)).strip()
+            pending_quote.clear()
+            if text:
+                blocks.append(XArticleBlock(kind="quote", text=text))
+        pending_quote_blank = False
+
+    def flush_code() -> None:
+        nonlocal pending_code_lang
+        if pending_code:
+            code = "\n".join(pending_code).strip("\n")
+            language = pending_code_lang
+            pending_code.clear()
+            pending_code_lang = ""
+            if code.strip():
+                blocks.append(XArticleBlock(kind="code", text=code, language=language))
+        else:
+            pending_code_lang = ""
+
+    def flush_all() -> None:
+        flush_text()
+        flush_quote()
+        flush_code()
+
+    def push_text_line(line: str) -> None:
+        nonlocal pending_blank
+        flush_quote()
+        flush_code()
+        if pending_blank and pending_text:
+            pending_text.append("")
+        pending_blank = False
+        pending_text.append(line)
+
+    def push_segment(
+        block_type: str,
+        segment: str,
+        *,
+        code_lang: str = "",
+        allow_blank: bool = False,
+    ) -> None:
+        nonlocal pending_blank, pending_quote_blank, pending_code_lang, ordered_index
+        if block_type == "code-block":
+            cleaned_code = _clean_code(segment)
+            if not pending_code and not cleaned_code.strip():
+                return
+            flush_text()
+            flush_quote()
+            if pending_code and code_lang and pending_code_lang and code_lang != pending_code_lang:
+                flush_code()
+            if code_lang and not pending_code_lang:
+                pending_code_lang = code_lang
+            pending_code.append(cleaned_code)
+            return
+
+        cleaned = _clean_article_text(segment)
+        heading_kind = _article_heading_kind(block_type)
+        if heading_kind is not None:
+            if cleaned:
+                flush_all()
+                blocks.append(XArticleBlock(kind=heading_kind, text=cleaned))
+            return
+
+        if block_type == "blockquote":
+            if cleaned:
+                flush_text()
+                flush_code()
+                if pending_quote_blank and pending_quote:
+                    pending_quote.append("")
+                pending_quote_blank = False
+                pending_quote.append(cleaned)
+            elif allow_blank and pending_quote:
+                pending_quote_blank = True
+            return
+
+        if block_type == "unordered-list-item":
+            if cleaned:
+                push_text_line(f"- {cleaned}")
+            return
+
+        if block_type == "ordered-list-item":
+            if cleaned:
+                ordered_index += 1
+                push_text_line(f"{ordered_index}. {cleaned}")
+            return
+
+        if block_type == "atomic":
+            if cleaned:
+                push_text_line(cleaned)
+            return
+
+        if cleaned:
+            push_text_line(cleaned)
+        elif allow_blank and pending_text:
+            pending_blank = True
 
     for block in _list(content_state.get("blocks")):
         payload = _dict(block)
-        text = _string(payload.get("text"))
+        block_type = _string(payload.get("type")).lower() or "unstyled"
+        if block_type != "ordered-list-item":
+            ordered_index = 0
+        raw_text = _raw_string(payload.get("text"))
+        block_data = _dict(payload.get("data"))
+        code_lang = _string(block_data.get("language")) or _string(block_data.get("syntax"))
         ranges = sorted(
             (_dict(item) for item in _list(payload.get("entityRanges"))),
             key=lambda item: _int(item.get("offset")),
         )
         cursor = 0
+        handled_entity = False
         for item in ranges:
             entity = entities.get(str(item.get("key")))
-            if not entity or _string(entity.get("type")) != "MEDIA":
+            if not entity:
+                continue
+            entity_type = _string(entity.get("type")).upper()
+            if entity_type not in {"MEDIA", "MARKDOWN"}:
                 continue
             start = max(_int(item.get("offset")), cursor)
             end = max(start + _int(item.get("length")), start)
-            pending.append(text[_utf16_offset_to_index(text, cursor) : _utf16_offset_to_index(text, start)])
-            media_items = [
-                media_by_id[media_id]
-                for media_id in (
-                    str(_dict(entry).get("mediaId")) for entry in _list(_dict(entity.get("data")).get("mediaItems"))
+            prefix = raw_text[_utf16_offset_to_index(raw_text, cursor) : _utf16_offset_to_index(raw_text, start)]
+            if entity_type == "MEDIA":
+                media_items = _entity_media_items(entity, media_by_id)
+                if not media_items:
+                    continue
+                handled_entity = True
+                if prefix.strip() or (block_type == "code-block" and prefix):
+                    push_segment(block_type, prefix, code_lang=code_lang)
+                flush_all()
+                ordered_index = 0
+                blocks.extend(
+                    XArticleBlock(kind="media", media=media_obj, caption=caption) for media_obj, caption in media_items
                 )
-                if media_id in media_by_id
-            ]
-            media_items = [item for item in media_items if item is not None]
-            if media_items:
-                flush()
-                blocks.extend(XArticleBlock(kind="media", media=item) for item in media_items)
-            cursor = end
-        pending.append(text[_utf16_offset_to_index(text, cursor) :])
-    flush()
+                cursor = end
+            elif entity_type == "MARKDOWN":
+                raw_md = _dict(entity.get("data")).get("markdown")
+                md_block = _markdown_entity_block(raw_md) if isinstance(raw_md, str) else None
+                if md_block is None:
+                    continue
+                handled_entity = True
+                if prefix.strip() or (block_type == "code-block" and prefix):
+                    push_segment(block_type, prefix, code_lang=code_lang)
+                ordered_index = 0
+                if md_block.kind == "code":
+                    flush_all()
+                    blocks.append(md_block)
+                else:
+                    push_text_line(md_block.text)
+                cursor = end
+        tail = raw_text[_utf16_offset_to_index(raw_text, cursor) :]
+        if not handled_entity:
+            push_segment(block_type, tail, code_lang=code_lang, allow_blank=True)
+        elif tail.strip() or (block_type == "code-block" and tail):
+            push_segment(block_type, tail, code_lang=code_lang)
+
+    flush_all()
     if not blocks:
-        preview = _clean_text(_string(result.get("preview_text")))
+        preview = _clean_article_text(_string(result.get("preview_text")))
         if preview:
             blocks.append(XArticleBlock(kind="text", text=preview))
     return tuple(blocks), title, cover

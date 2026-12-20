@@ -4,7 +4,7 @@ import re
 import html
 import json
 from typing import Literal
-from dataclasses import dataclass
+from dataclasses import field, dataclass
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
@@ -12,21 +12,103 @@ from ...render.models import Metric
 from ...core.text_utils import format_num
 
 Segment = tuple[Literal["text", "image", "live"], str, str]
+BlockKind = Literal["text", "heading1", "heading2", "heading3", "quote", "code", "image", "live"]
+HeadingKind = Literal["heading1", "heading2", "heading3"]
+
+_BLOCK_BREAK_TAGS = frozenset({"p", "div", "li", "ul", "ol"})
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+
+
+@dataclass(frozen=True, slots=True)
+class PostBlock:
+    kind: BlockKind
+    value: str
+    extra: str = ""
+
+
+def _ensure_newline(buffer: list[str]) -> None:
+    if buffer and not "".join(buffer).rstrip(" \t\r\f\v").endswith("\n"):
+        buffer.append("\n")
+
+
+def _is_img_desc(attrs: list[tuple[str, str | None]]) -> bool:
+    return any(key == "class" and value is not None and "img-desc" in value.split() for key, value in attrs)
+
+
+def _extract_img_src(attrs: list[tuple[str, str | None]]) -> str:
+    return next(
+        (
+            value
+            for key, value in attrs
+            if key in {"data-original", "data-actualsrc", "data-default-watermark-src", "src"} and value
+        ),
+        "",
+    )
+
+
+def _heading_kind(tag: str) -> HeadingKind:
+    if tag == "h1":
+        return "heading1"
+    if tag == "h2":
+        return "heading2"
+    return "heading3"
+
+
+def _clean_code(value: str) -> str:
+    text = html.unescape(value.replace("\xa0", " "))
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
 
 
 class _BodyHTMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[tuple[str, str, str]] = []
+        self.parts: list[PostBlock] = []
         self._text: list[str] = []
         self._image_alt: str | None = None
+        self._heading_tag: str | None = None
+        self._heading_kind: HeadingKind | None = None
+        self._heading_text: list[str] = []
+        self._quote_depth = 0
+        self._quote_text: list[str] = []
+        self._pre_depth = 0
+        self._code_text: list[str] = []
         self._ignored_depth = 0
 
     def _flush_text(self) -> None:
         value = clean_text("".join(self._text))
         self._text.clear()
         if value:
-            self.parts.append(("text", value, ""))
+            self.parts.append(PostBlock("text", value))
+
+    def _flush_heading(self, *, reset: bool = True) -> None:
+        value = clean_text("".join(self._heading_text))
+        kind = self._heading_kind
+        self._heading_text.clear()
+        if reset:
+            self._heading_tag = None
+            self._heading_kind = None
+        if value and kind is not None:
+            self.parts.append(PostBlock(kind, value))
+
+    def _flush_quote(self) -> None:
+        value = clean_text("".join(self._quote_text))
+        self._quote_text.clear()
+        if value:
+            self.parts.append(PostBlock("quote", value))
+
+    def _flush_code(self) -> None:
+        value = _clean_code("".join(self._code_text))
+        self._code_text.clear()
+        if value.strip():
+            self.parts.append(PostBlock("code", value))
+
+    def _flush_before_media(self) -> None:
+        if self._heading_tag is not None:
+            self._flush_heading(reset=False)
+        elif self._quote_depth:
+            self._flush_quote()
+        else:
+            self._flush_text()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lowered = tag.lower()
@@ -35,24 +117,60 @@ class _BodyHTMLParser(HTMLParser):
             return
         if self._ignored_depth:
             return
-        if lowered in {"br", "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"}:
-            self._text.append("\n")
-            if lowered.startswith("h"):
-                self._text.append("\n")
-        if lowered == "img":
-            source = next(
-                (
-                    value
-                    for key, value in attrs
-                    if key in {"data-original", "data-actualsrc", "data-default-watermark-src", "src"} and value
-                ),
-                "",
-            )
-            if source:
-                self._flush_text()
-                self.parts.append(("image", html.unescape(source), ""))
-        if lowered == "h4" and dict(attrs).get("class") == "img-desc":
+        if self._pre_depth:
+            if lowered == "pre":
+                self._pre_depth += 1
+            elif lowered == "br":
+                self._code_text.append("\n")
+            return
+        if lowered == "pre":
+            self._flush_heading()
+            self._flush_quote()
+            self._flush_text()
+            self._pre_depth = 1
+            self._code_text.clear()
+            return
+        if lowered == "h4" and _is_img_desc(attrs):
             self._image_alt = ""
+            return
+        if self._image_alt is not None:
+            if lowered == "br":
+                self._image_alt += "\n"
+            return
+        if lowered == "img":
+            source = _extract_img_src(attrs)
+            if source:
+                self._flush_before_media()
+                self.parts.append(PostBlock("image", html.unescape(source)))
+            return
+        if lowered == "blockquote":
+            if self._quote_depth == 0:
+                self._flush_heading()
+                self._flush_text()
+                self._quote_text.clear()
+            self._quote_depth += 1
+            return
+        if self._quote_depth:
+            if lowered == "br":
+                self._quote_text.append("\n")
+            elif lowered in _BLOCK_BREAK_TAGS or lowered in _HEADING_TAGS:
+                _ensure_newline(self._quote_text)
+            return
+        if lowered in _HEADING_TAGS:
+            self._flush_heading()
+            self._flush_text()
+            self._heading_tag = lowered
+            self._heading_kind = _heading_kind(lowered)
+            self._heading_text.clear()
+            return
+        if self._heading_tag is not None:
+            if lowered == "br":
+                self._heading_text.append("\n")
+            return
+        if lowered == "br":
+            self._text.append("\n")
+        elif lowered in _BLOCK_BREAK_TAGS:
+            _ensure_newline(self._text)
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
@@ -61,24 +179,59 @@ class _BodyHTMLParser(HTMLParser):
             return
         if self._ignored_depth:
             return
-        if lowered in {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"}:
-            self._text.append("\n")
+        if self._pre_depth:
+            if lowered == "pre":
+                self._pre_depth -= 1
+                if self._pre_depth == 0:
+                    self._flush_code()
+            return
         if lowered == "h4" and self._image_alt is not None:
             alt = clean_text(self._image_alt)
             self._image_alt = None
-            if alt and self.parts and self.parts[-1][0] == "image":
-                kind, source, _ = self.parts[-1]
-                self.parts[-1] = (kind, source, alt)
+            if alt and self.parts and self.parts[-1].kind == "image":
+                prev = self.parts[-1]
+                self.parts[-1] = PostBlock(prev.kind, prev.value, alt)
+            return
+        if self._image_alt is not None:
+            return
+        if self._quote_depth:
+            if lowered == "blockquote":
+                self._quote_depth -= 1
+                if self._quote_depth == 0:
+                    self._flush_quote()
+            elif lowered in _BLOCK_BREAK_TAGS or lowered in _HEADING_TAGS:
+                _ensure_newline(self._quote_text)
+            return
+        if self._heading_tag is not None:
+            if lowered == self._heading_tag:
+                self._flush_heading()
+            return
+        if lowered in _BLOCK_BREAK_TAGS:
+            _ensure_newline(self._text)
 
     def handle_data(self, data: str) -> None:
         if self._ignored_depth:
             return
-        if self._image_alt is not None:
+        if self._pre_depth:
+            self._code_text.append(data)
+        elif self._image_alt is not None:
             self._image_alt += data
+        elif self._quote_depth:
+            self._quote_text.append(data)
+        elif self._heading_tag is not None:
+            self._heading_text.append(data)
         else:
             self._text.append(data)
 
-    def finish(self) -> list[tuple[str, str, str]]:
+    def finish(self) -> list[PostBlock]:
+        if self._pre_depth:
+            self._pre_depth = 0
+            self._flush_code()
+        if self._heading_tag is not None:
+            self._flush_heading()
+        if self._quote_depth:
+            self._quote_depth = 0
+            self._flush_quote()
         self._flush_text()
         return self.parts
 
@@ -91,36 +244,43 @@ def clean_text(value: str) -> str:
     return value.strip()
 
 
-def parse_html_segments(source: str) -> list[tuple[str, str, str]]:
+def parse_html_blocks(source: str) -> list[PostBlock]:
     parser = _BodyHTMLParser()
     parser.feed(source)
     parser.close()
     return parser.finish()
 
 
-def parse_body_segments(raw_text: object) -> list[Segment]:
+def parse_html_segments(source: str) -> list[tuple[str, str, str]]:
+    return [
+        (part.kind if part.kind in {"image", "live"} else "text", part.value, part.extra)
+        for part in parse_html_blocks(source)
+    ]
+
+
+def parse_body_blocks(raw_text: object) -> list[PostBlock]:
     if not isinstance(raw_text, str) or not raw_text.strip():
         return []
     try:
         blocks = json.loads(raw_text)
     except (json.JSONDecodeError, TypeError):
         value = clean_text(raw_text)
-        return [("text", value, "")] if value else []
+        return [PostBlock("text", value)] if value else []
     if not isinstance(blocks, list):
         value = clean_text(raw_text)
-        return [("text", value, "")] if value else []
+        return [PostBlock("text", value)] if value else []
 
-    result: list[Segment] = []
+    result: list[PostBlock] = []
     seen: set[str] = set()
 
     def push_text(value: str) -> None:
         value = clean_text(value)
         if not value:
             return
-        if result and result[-1][0] == "text":
-            result[-1] = ("text", result[-1][1] + "\n\n" + value, "")
+        if result and result[-1].kind == "text":
+            result[-1] = PostBlock("text", result[-1].value + "\n" + value)
         else:
-            result.append(("text", value, ""))
+            result.append(PostBlock("text", value))
 
     def push_image(value: str, alt: str = "", live: str = "") -> None:
         value = normalize_media_url(value)
@@ -130,9 +290,10 @@ def parse_body_segments(raw_text: object) -> list[Segment]:
         if key in seen:
             return
         seen.add(key)
-        result.append(("live" if live else "image", value, alt))
         if live:
-            result[-1] = ("live", value, live)
+            result.append(PostBlock("live", value, live))
+        else:
+            result.append(PostBlock("image", value, clean_text(alt)))
 
     for block in blocks:
         if not isinstance(block, dict):
@@ -146,13 +307,40 @@ def parse_body_segments(raw_text: object) -> list[Segment]:
         source = str(block.get("text") or "")
         if not source:
             continue
-        for part_kind, value, alt in parse_html_segments(source):
-            if part_kind == "text":
-                push_text(value)
+        if kind == "text":
+            push_text(source)
+            continue
+        for part in parse_html_blocks(source):
+            if part.kind == "text":
+                push_text(part.value)
+            elif part.kind == "image":
+                push_image(part.value, part.extra)
+            elif part.kind == "live":
+                push_image(part.value, "", part.extra)
             else:
-                push_image(value, alt)
+                result.append(part)
 
     return result
+
+
+def blocks_to_segments(blocks: list[PostBlock]) -> list[Segment]:
+    segments: list[Segment] = []
+    for block in blocks:
+        if block.kind == "image":
+            segments.append(("image", block.value, block.extra))
+            continue
+        if block.kind == "live":
+            segments.append(("live", block.value, block.extra))
+            continue
+        if segments and segments[-1][0] == "text":
+            segments[-1] = ("text", segments[-1][1] + "\n" + block.value, "")
+        else:
+            segments.append(("text", block.value, ""))
+    return segments
+
+
+def parse_body_segments(raw_text: object) -> list[Segment]:
+    return blocks_to_segments(parse_body_blocks(raw_text))
 
 
 def normalize_media_url(value: str) -> str:
@@ -202,34 +390,36 @@ class PostContent:
     author_description: str | None
     timestamp: int | None
     description: str | None = None
+    blocks: list[PostBlock] = field(default_factory=list)
 
 
 def build_post_content(link: dict) -> PostContent:
-    raw_segments = parse_body_segments(link.get("text"))
-    segments: list[Segment] = []
+    raw_blocks = parse_body_blocks(link.get("text"))
+    blocks: list[PostBlock] = []
     images: list[str] = []
     lives: list[tuple[str, str]] = []
-    body_parts: list[str] = []
     seen_images: set[str] = set()
-    for kind, value, extra in raw_segments:
-        if kind == "text":
-            segments.append(("text", value, ""))
-            body_parts.append(value)
-            continue
-        if kind == "live":
-            image = normalize_image_url(value)
-            video = normalize_media_url(extra)
+    for block in raw_blocks:
+        if block.kind == "live":
+            image = normalize_image_url(block.value)
+            video = normalize_media_url(block.extra)
             if image and video:
-                segments.append(("live", image, video))
+                blocks.append(PostBlock("live", image, video))
                 lives.append((video, image))
             continue
-        image = normalize_image_url(value)
-        key = dedup_key(image)
-        if not image or key in seen_images:
+        if block.kind == "image":
+            image = normalize_image_url(block.value)
+            key = dedup_key(image)
+            if not image or key in seen_images:
+                continue
+            seen_images.add(key)
+            blocks.append(PostBlock("image", image, block.extra))
+            images.append(image)
             continue
-        seen_images.add(key)
-        segments.append(("image", image, extra))
-        images.append(image)
+        blocks.append(block)
+
+    segments = blocks_to_segments(blocks)
+    body_parts = [value for kind, value, _ in segments if kind == "text"]
 
     video_url = normalize_media_url(str(link.get("video_url") or ""))
     if not video_url or not link.get("has_video"):
@@ -253,7 +443,7 @@ def build_post_content(link: dict) -> PostContent:
         metrics.append(Metric(label="电池", value=format_num(_number(battery.get("count")))))
     return PostContent(
         title=title,
-        body_text="\n\n".join(body_parts).strip(),
+        body_text="\n".join(body_parts).strip(),
         segments=segments,
         image_urls=images,
         live_entries=lives,
@@ -266,6 +456,7 @@ def build_post_content(link: dict) -> PostContent:
         author_description=None,
         timestamp=_number(link.get("create_at")) or None,
         description=description,
+        blocks=blocks,
     )
 
 
