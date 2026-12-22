@@ -795,6 +795,7 @@ class BilibiliParser(BaseParser):
             return decode_card_comments(
                 payload,
                 limit=limit,
+                media_headers=self.media_headers,
             )
         except (msgspec.ValidationError, ValueError):
             logger.warning(f"[哔哩哔哩] 评论数据异常 | aid={aid} | error_type=validation")

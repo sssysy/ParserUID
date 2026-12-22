@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
+from collections.abc import Mapping
 
 import msgspec
 
-from ...render.models import Comment, CommentReply
+from .utils import normalize_url, is_bilibili_media_host
+from ...render.models import (
+    Comment,
+    CommentReply,
+    CommentSegment,
+    CommentEmoteSize,
+    CommentTextSegment,
+    CommentEmoteSegment,
+)
 from ...core.text_utils import format_num
 
 _EMOTE_RE = re.compile(r"\[[^\[\]\n]{1,32}\]")
@@ -33,8 +43,16 @@ class BiliCommentContent(msgspec.Struct):
     pictures: list[BiliPicture] | None = None
 
 
+class BiliEmoteMeta(msgspec.Struct):
+    size: int = 0
+
+
 class BiliEmote(msgspec.Struct):
     text: str = ""
+    url: str = ""
+    gif_url: str = ""
+    size: int = 0
+    meta: BiliEmoteMeta | None = None
 
 
 class BiliPicture(msgspec.Struct):
@@ -90,6 +108,7 @@ def decode_comments(
     payload: dict[str, object],
     *,
     limit: int,
+    media_headers: Mapping[str, str] | None = None,
 ) -> list[Comment]:
     data = decode_comment_payload(payload)
     roots: list[BiliCommentItem] = []
@@ -100,7 +119,8 @@ def decode_comments(
     for item in (*(data.top_replies or ()), *(data.replies or ())):
         _append_unique(roots, item, seen)
 
-    return [_to_card_comment(item) for item in roots[: max(0, limit)]]
+    headers = dict(media_headers) if media_headers else {}
+    return [_to_card_comment(item, headers) for item in roots[: max(0, limit)]]
 
 
 def _append_unique(
@@ -136,8 +156,61 @@ def _number(value: int | str | None) -> int:
     return 0
 
 
+def _safe_emote_url(emote: BiliEmote) -> str | None:
+    raw = emote.url.strip() or emote.gif_url.strip()
+    if not raw:
+        return None
+    url = normalize_url(raw)
+    if urlsplit(url).scheme != "https" or not is_bilibili_media_host(url):
+        return None
+    return url
+
+
+def _emote_size(emote: BiliEmote) -> CommentEmoteSize:
+    meta_size = emote.meta.size if emote.meta is not None else 0
+    size = meta_size if meta_size > 0 else emote.size
+    return "large" if size >= 2 else "small"
+
+
+def _build_comment_segments(
+    message: str,
+    emotes: dict[str, BiliEmote] | None,
+    media_headers: Mapping[str, str],
+) -> tuple[CommentSegment, ...]:
+    if not message or not emotes:
+        return ()
+    segments: list[CommentSegment] = []
+    cursor = 0
+    found_emote = False
+    for match in _EMOTE_RE.finditer(message):
+        token = match.group(0)
+        if token not in emotes:
+            continue
+        url = _safe_emote_url(emotes[token])
+        if url is None:
+            continue
+        if match.start() > cursor:
+            segments.append(CommentTextSegment(message[cursor : match.start()]))
+        segments.append(
+            CommentEmoteSegment(
+                text=token,
+                url=url,
+                size=_emote_size(emotes[token]),
+                headers=media_headers,
+            )
+        )
+        cursor = match.end()
+        found_emote = True
+    if not found_emote:
+        return ()
+    if cursor < len(message):
+        segments.append(CommentTextSegment(message[cursor:]))
+    return tuple(segments)
+
+
 def _to_card_comment(
     item: BiliCommentItem,
+    media_headers: Mapping[str, str],
 ) -> Comment:
     avatar_url = item.member.avatar or item.member.face or None
     location = item.reply_control.location
@@ -152,6 +225,11 @@ def _to_card_comment(
                 author_name=reply_item.member.uname or reply_item.member.name or "B站用户",
                 text=reply_item.content.message,
                 avatar_url=reply_avatar,
+                segments=_build_comment_segments(
+                    reply_item.content.message,
+                    reply_item.content.emote,
+                    media_headers,
+                ),
             )
         )
 
@@ -164,4 +242,9 @@ def _to_card_comment(
         like_count=format_num(int(item.like or 0)),
         reply_count=format_num(int(item.count or item.rcount or 0)),
         replies=tuple(replies),
+        segments=_build_comment_segments(
+            item.content.message,
+            item.content.emote,
+            media_headers,
+        ),
     )
