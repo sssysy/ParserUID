@@ -32,6 +32,7 @@ from .music_card import sign_music_card
 from ..core.models import (
     MediaKind,
     ContentItem,
+    ContentKind,
     ResultSummary,
     NamedMediaProtocol,
     TextContentProtocol,
@@ -54,6 +55,13 @@ MEDIA_LABELS: dict[MediaKind, str] = {
     "video": "视频",
     "audio": "音频",
     "file": "文件",
+}
+_SEGMENT_TYPE_TO_CONTENT_KIND: dict[str, ContentKind] = {
+    "text": "text",
+    "image": "image",
+    "video": "video",
+    "record": "audio",
+    "file": "file",
 }
 MAX_TEXT_SEGMENT_LENGTH: Final = 1500
 _SENTENCE_BREAK_CHARS: Final = ("。", "！", "？", "!", "?", "；", ";")
@@ -393,6 +401,17 @@ def _should_skip(skip_tags: tuple[str, ...], delivered_tags: set[str]) -> bool:
     return bool(skip_tags) and any(tag in delivered_tags for tag in skip_tags)
 
 
+def _segment_matches_always_forward(
+    segment: Message,
+    always_forward_types: frozenset[ContentKind],
+) -> bool:
+    if not always_forward_types or segment.type is None:
+        return False
+    if segment.type not in _SEGMENT_TYPE_TO_CONTENT_KIND:
+        return False
+    return _SEGMENT_TYPE_TO_CONTENT_KIND[segment.type] in always_forward_types
+
+
 async def _render_card_segment(
     item: RenderCardItem,
     *,
@@ -465,7 +484,10 @@ async def execute_delivery_plan(
             snapshot = list(pending_items)
             pending_items.clear()
             count = len(snapshot)
-            should_merge = caps.forward_threshold > 0 and count >= caps.forward_threshold
+            hit_always_forward = any(
+                _segment_matches_always_forward(entry.segment, caps.always_forward_types) for entry in snapshot
+            )
+            should_merge = hit_always_forward or (caps.forward_threshold > 0 and count >= caps.forward_threshold)
             if should_merge and caps.supports_node:
                 logger.info(f"[Parser·发送] 使用合并转发 | stage={stage.name} | count={count}")
                 if await _send_raw(bot, [MessageSegment.node([entry.segment for entry in snapshot])]):

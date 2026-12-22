@@ -154,6 +154,12 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         desc="结果内容达到该数量时尝试合并转发",
         data=3,
     ),
+    "always_forward_types": GsListStrConfig(
+        title="当包含以下内容时始终合并转发",
+        desc="结果包含任意已勾选类型时始终使用合并转发（不受合并转发阈值限制，依赖适配器支持合并转发）",
+        data=[],
+        options=["文字", "图片", "视频", "音频", "文件"],
+    ),
     "render_font_families": GsListStrConfig(
         title="图片渲染字体列表",
         desc="按序从上往下优先注册，支持系统已安装字体或 data/ParserUID/addons/fonts/ 中的自定义字体（填家族名或文件名）；重启或重载插件后生效",

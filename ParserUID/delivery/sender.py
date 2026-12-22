@@ -26,7 +26,7 @@ from .pipeline import (
     build_single_content_segments,
 )
 from ..core.config import parser_config
-from ..core.models import MediaKind, ContentItem, ResultSummary
+from ..core.models import MediaKind, ContentItem, ContentKind, ResultSummary
 from .capabilities import AdapterCapabilities, resolve_capabilities
 from ..render.models import Renderable
 
@@ -95,6 +95,7 @@ async def send_parse_result(
     summary: ResultSummary | None = None,
     forward_threshold: int = 3,
     supports_node: bool = True,
+    always_forward_types: frozenset[ContentKind] | None = None,
 ) -> bool:
     """按输入顺序发送解析结果；返回是否已交给 Core 发送队列。"""
     validate_contents(contents)
@@ -118,6 +119,7 @@ async def send_parse_result(
         max_audio_duration_seconds=base_caps.max_audio_duration_seconds,
         skin_pack=base_caps.skin_pack,
         reply_render_preview=base_caps.reply_render_preview,
+        always_forward_types=(base_caps.always_forward_types if always_forward_types is None else always_forward_types),
     )
     plan = DeliveryPlan(
         stages=(
@@ -147,4 +149,5 @@ async def send_result_for_event(
         summary=summary,
         forward_threshold=caps.forward_threshold,
         supports_node=caps.supports_node,
+        always_forward_types=caps.always_forward_types,
     )

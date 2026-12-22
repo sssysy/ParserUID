@@ -5,11 +5,33 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from gsuid_core.models import Event
+from gsuid_core.utils.plugins_config.models import GsListStrConfig
 from gsuid_core.utils.plugins_config.gs_config import sp_config
 
 from .onebot import onebot_call_api_available
 from ..core.config import parser_config, max_file_size_bytes
+from ..core.models import ContentKind
 from ..render.settings import default_skin_pack
+
+_FORWARD_TYPE_MAP: dict[str, ContentKind] = {
+    "文字": "text",
+    "图片": "image",
+    "视频": "video",
+    "音频": "audio",
+    "文件": "file",
+}
+
+
+def _resolve_always_forward_types() -> frozenset[ContentKind]:
+    cfg = parser_config.get_config("always_forward_types")
+    if not isinstance(cfg, GsListStrConfig):
+        return frozenset()
+    selected: set[ContentKind] = set()
+    for raw in cfg.data:
+        label = raw.strip()
+        if label in _FORWARD_TYPE_MAP:
+            selected.add(_FORWARD_TYPE_MAP[label])
+    return frozenset(selected)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +50,7 @@ class AdapterCapabilities:
     max_audio_duration_seconds: float
     skin_pack: str
     reply_render_preview: bool = False
+    always_forward_types: frozenset[ContentKind] = frozenset()
 
 
 def resolve_capabilities(ev: Event | None = None) -> AdapterCapabilities:
@@ -46,4 +69,5 @@ def resolve_capabilities(ev: Event | None = None) -> AdapterCapabilities:
         max_audio_duration_seconds=float(max(1, int(parser_config.get_config("max_audio_duration_minutes").data)) * 60),
         skin_pack=default_skin_pack(),
         reply_render_preview=bool(parser_config.get_config("reply_render_preview").data),
+        always_forward_types=_resolve_always_forward_types(),
     )
