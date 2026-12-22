@@ -35,6 +35,8 @@ from .models import (
     PreviewCard,
     CommentReply,
     RawImageCard,
+    CommentSegment,
+    CommentEmoteSegment,
     ResolvedRenderProfile,
     merge_render_profile,
 )
@@ -422,9 +424,7 @@ async def _ensure_card_assets_with_sem(
             metrics=author.metrics,
         )
 
-    async def fetch_block(block: CardBlock) -> CardBlock:
-        if not isinstance(block, ImageBlock):
-            return block
+    async def fetch_image_block(block: ImageBlock) -> ImageBlock:
         block_path = await _download_asset_safely(
             block.url,
             block.path,
@@ -434,12 +434,79 @@ async def _ensure_card_assets_with_sem(
         )
         return ImageBlock(path=block_path, caption=block.caption) if block_path is not None else block
 
+    async def fetch_block(block: CardBlock) -> CardBlock:
+        if not isinstance(block, ImageBlock):
+            return block
+        return await fetch_image_block(block)
+
+    async def fetch_segments(segments: tuple[CommentSegment, ...]) -> tuple[CommentSegment, ...]:
+        if not segments:
+            return ()
+        resolved_paths: list[Path | None] = []
+        pending_keys: list[tuple[str, tuple[tuple[str, str], ...]] | None] = []
+        pending: dict[tuple[str, tuple[tuple[str, str], ...]], Mapping[str, str]] = {}
+        for segment in segments:
+            if not isinstance(segment, CommentEmoteSegment):
+                resolved_paths.append(None)
+                pending_keys.append(None)
+                continue
+            if segment.path is not None and await aiofiles.ospath.isfile(segment.path):
+                resolved_paths.append(segment.path)
+                pending_keys.append(None)
+                continue
+            resolved_paths.append(None)
+            if segment.url is None:
+                pending_keys.append(None)
+                continue
+            key = (segment.url, tuple(sorted(segment.headers.items())))
+            pending_keys.append(key)
+            if key not in pending:
+                pending[key] = segment.headers
+
+        fetched: dict[tuple[str, tuple[tuple[str, str], ...]], Path | None] = {}
+        if pending:
+            keys = tuple(pending)
+            paths = await asyncio.gather(
+                *(
+                    _download_asset_safely(
+                        url,
+                        None,
+                        proxy=proxy,
+                        semaphore=semaphore,
+                        headers=pending[(url, header_items)],
+                    )
+                    for url, header_items in keys
+                )
+            )
+            fetched = dict(zip(keys, paths, strict=True))
+
+        result: list[CommentSegment] = []
+        for segment, local_path, key in zip(segments, resolved_paths, pending_keys, strict=True):
+            if not isinstance(segment, CommentEmoteSegment):
+                result.append(segment)
+                continue
+            final_path = fetched[key] if key is not None else local_path
+            result.append(
+                CommentEmoteSegment(
+                    text=segment.text,
+                    path=final_path,
+                    url=segment.url,
+                    size=segment.size,
+                    headers=segment.headers,
+                )
+            )
+        return tuple(result)
+
     async def fetch_reply(reply: CommentReply) -> CommentReply:
-        r_avatar = await _download_asset_safely(
-            reply.avatar_url,
-            reply.avatar_path,
-            proxy=proxy,
-            semaphore=semaphore,
+        r_avatar, segments, images = await asyncio.gather(
+            _download_asset_safely(
+                reply.avatar_url,
+                reply.avatar_path,
+                proxy=proxy,
+                semaphore=semaphore,
+            ),
+            fetch_segments(reply.segments),
+            asyncio.gather(*(fetch_image_block(image) for image in reply.images)),
         )
         return CommentReply(
             author_name=reply.author_name,
@@ -447,11 +514,15 @@ async def _ensure_card_assets_with_sem(
             avatar_path=r_avatar,
             avatar_url=reply.avatar_url,
             parent_author=reply.parent_author,
+            segments=segments,
+            images=tuple(images),
         )
 
     async def fetch_comment(comment: Comment) -> Comment:
-        c_avatar, replies = await asyncio.gather(
+        c_avatar, segments, images, replies = await asyncio.gather(
             _download_asset_safely(comment.avatar_url, comment.avatar_path, proxy=proxy, semaphore=semaphore),
+            fetch_segments(comment.segments),
+            asyncio.gather(*(fetch_image_block(image) for image in comment.images)),
             asyncio.gather(*(fetch_reply(reply) for reply in comment.replies)),
         )
         return Comment(
@@ -464,6 +535,8 @@ async def _ensure_card_assets_with_sem(
             like_count=comment.like_count,
             reply_count=comment.reply_count,
             replies=tuple(replies),
+            segments=segments,
+            images=tuple(images),
         )
 
     async def fetch_view_asset(asset: CardAsset) -> CardAsset:

@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Final
 from pathlib import Path
 
+from PIL import Image, ImageOps
+
 from gsuid_core.pool import to_thread
 
 from ...models import (
@@ -19,6 +21,10 @@ from ...models import (
     PreviewCard,
     BadgeRowBlock,
     KeyValueBlock,
+    CommentSegment,
+    CommentEmoteSize,
+    CommentTextSegment,
+    CommentEmoteSegment,
 )
 from ...helpers import (
     IconName,
@@ -49,7 +55,10 @@ from ...template_data import (
     TemplateBadgeRow,
     TemplateKeyValue,
     TemplateImageGroup,
+    TemplateCommentText,
+    TemplateCommentEmote,
     TemplateKeyValueItem,
+    TemplateCommentSegment,
 )
 
 VIDEO_WIDTH: Final = 1000
@@ -149,6 +158,57 @@ def _logo_uri(path: Path | None) -> str:
     return data_uri(image)
 
 
+def _comment_emote_uri(path: Path | None, size: CommentEmoteSize) -> str:
+    local = _read_local_image(path)
+    if local is None:
+        return ""
+    edge = 160 if size == "large" else 96
+    try:
+        image = read_rgba(local)
+    except (OSError, ValueError):
+        return ""
+    if max(image.size) > edge:
+        # 保留真实宽高比，避免宽幅表情两侧产生多余透明留白。
+        image = ImageOps.contain(image, (edge, edge), method=Image.Resampling.LANCZOS)
+    return data_uri(image)
+
+
+def _comment_segments(segments: tuple[CommentSegment, ...]) -> tuple[TemplateCommentSegment, ...]:
+    result: list[TemplateCommentSegment] = []
+    for segment in segments:
+        if isinstance(segment, CommentTextSegment):
+            result.append(TemplateCommentText(text=segment.text))
+        elif isinstance(segment, CommentEmoteSegment):
+            result.append(
+                TemplateCommentEmote(
+                    text=segment.text,
+                    uri=_comment_emote_uri(segment.path, segment.size),
+                    size=segment.size,
+                )
+            )
+    return tuple(result)
+
+
+def _comment_images(images: tuple[ImageBlock, ...]) -> tuple[TemplateImage, ...]:
+    result: list[TemplateImage] = []
+    for item in images:
+        local = _read_local_image(item.path)
+        if local is None:
+            continue
+        rendered = _content_image(local)
+        if rendered is None:
+            continue
+        result.append(
+            TemplateImage(
+                uri=rendered.uri,
+                width=rendered.width,
+                height=rendered.height,
+                caption=item.caption,
+            )
+        )
+    return tuple(result)
+
+
 def _comment_template(comment: Comment) -> TemplateComment:
     _, avatar_uri = _avatar_data(
         Author(name=comment.author_name, avatar_path=comment.avatar_path),
@@ -166,6 +226,8 @@ def _comment_template(comment: Comment) -> TemplateComment:
                 text=reply.text,
                 avatar_uri=reply_uri,
                 parent_author=reply.parent_author,
+                segments=_comment_segments(reply.segments),
+                images=_comment_images(reply.images),
             )
         )
     return TemplateComment(
@@ -179,6 +241,8 @@ def _comment_template(comment: Comment) -> TemplateComment:
         reply_icon_uri=_svg_uri("comment"),
         reply_count=comment.reply_count,
         replies=tuple(replies),
+        segments=_comment_segments(comment.segments),
+        images=_comment_images(comment.images),
     )
 
 

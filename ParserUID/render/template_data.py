@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal, ClassVar, TypeAlias
 from dataclasses import dataclass
 
-from .models import BadgeTone, QuoteTone, TextBlockStyle
+from .models import BadgeTone, QuoteTone, TextBlockStyle, CommentEmoteSize
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,11 +15,30 @@ class TemplateMetric:
 
 
 @dataclass(frozen=True, slots=True)
+class TemplateCommentText:
+    text: str
+    kind: ClassVar[Literal["text"]] = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateCommentEmote:
+    text: str
+    uri: str = ""
+    size: CommentEmoteSize = "small"
+    kind: ClassVar[Literal["emote"]] = "emote"
+
+
+TemplateCommentSegment: TypeAlias = TemplateCommentText | TemplateCommentEmote
+
+
+@dataclass(frozen=True, slots=True)
 class TemplateReply:
     author_name: str
     text: str
     avatar_uri: str
     parent_author: str | None = None
+    segments: tuple[TemplateCommentSegment, ...] = ()
+    images: tuple[TemplateImage, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +53,8 @@ class TemplateComment:
     reply_icon_uri: str = ""
     reply_count: str | None = None
     replies: tuple[TemplateReply, ...] = ()
+    segments: tuple[TemplateCommentSegment, ...] = ()
+    images: tuple[TemplateImage, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

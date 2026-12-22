@@ -34,12 +34,31 @@
     {% endfor %}
 {%- endmacro %}
 
+{% macro render_comment_body(comment) -%}
+    {%- if comment.segments -%}
+        {%- for segment in comment.segments -%}
+            {%- if segment.kind == "text" -%}{{ segment.text }}{%- elif segment.uri -%}<img class="comment-emote comment-emote-{{ segment.size }}" src="{{ segment.uri }}" alt="{{ segment.text }}">{%- else -%}{{ segment.text }}{%- endif -%}
+        {%- endfor -%}
+    {%- else -%}{{ comment.text }}{%- endif -%}
+{%- endmacro %}
+
+{% macro render_comment_images(images) -%}
+    {% if images %}
+        <div class="comment-images{% if images | length == 1 %} comment-images-single{% endif %}">
+            {% for image in images %}
+                <img class="comment-image" src="{{ image.uri }}" alt="{{ image.caption or '' }}">
+            {% endfor %}
+        </div>
+    {% endif %}
+{%- endmacro %}
+
 {% macro render_comment(comment, icon_color="") -%}
     <article class="comment">
         {{ render_avatar(comment.avatar_uri, "comment-avatar") }}
         <div class="comment-main">
             <div class="comment-head">{{ comment.author_name }}</div>
-            <div class="comment-copy">{{ comment.text }}</div>
+            {% if comment.segments or comment.text %}<div class="comment-copy">{{ render_comment_body(comment) }}</div>{% endif %}
+            {{ render_comment_images(comment.images) }}
             {% if comment.timestamp or comment.location or comment.like_count or comment.reply_count %}
                 <div class="comment-meta">
                     {% if comment.timestamp %}<span>{{ comment.timestamp }}</span>{% endif %}
@@ -59,7 +78,8 @@
                             {{ render_avatar(reply.avatar_uri, "comment-avatar") }}
                             <div class="comment-main">
                                 <div class="comment-head">{{ reply.author_name }}{% if reply.parent_author %}<span class="reply-to"> 回复 @{{ reply.parent_author }}</span>{% endif %}</div>
-                                <div class="comment-copy">{{ reply.text }}</div>
+                                {% if reply.segments or reply.text %}<div class="comment-copy">{{ render_comment_body(reply) }}</div>{% endif %}
+                                {{ render_comment_images(reply.images) }}
                             </div>
                         </div>
                     {% endfor %}

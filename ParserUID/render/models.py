@@ -128,6 +128,32 @@ class TableBlock:
 CardBlock: TypeAlias = TextBlock | ImageBlock | KeyValueBlock | BadgeRowBlock | CodeBlock | QuoteBlock | TableBlock
 
 
+CommentEmoteSize: TypeAlias = Literal["small", "large"]
+
+
+@dataclass(frozen=True, slots=True)
+class CommentTextSegment:
+    """评论正文中的纯文本片段。"""
+
+    text: str
+    kind: ClassVar[Literal["text"]] = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class CommentEmoteSegment:
+    """评论正文中的行内表情或大表情片段。"""
+
+    text: str
+    path: Path | None = None
+    url: str | None = None
+    size: CommentEmoteSize = "small"
+    headers: Mapping[str, str] = field(default_factory=dict)
+    kind: ClassVar[Literal["emote"]] = "emote"
+
+
+CommentSegment: TypeAlias = CommentTextSegment | CommentEmoteSegment
+
+
 @dataclass(frozen=True, slots=True)
 class CommentReply:
     """根评论下方展示的一条一级回复。"""
@@ -137,6 +163,8 @@ class CommentReply:
     avatar_path: Path | None = None
     avatar_url: str | None = None
     parent_author: str | None = None
+    segments: tuple[CommentSegment, ...] = ()
+    images: tuple[ImageBlock, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +180,8 @@ class Comment:
     like_count: str | None = None
     reply_count: str | None = None
     replies: tuple[CommentReply, ...] = ()
+    segments: tuple[CommentSegment, ...] = ()
+    images: tuple[ImageBlock, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
