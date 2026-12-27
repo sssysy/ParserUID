@@ -61,6 +61,7 @@ class TemplateComment:
 class TemplateText:
     text: str
     style: TextBlockStyle = "paragraph"
+    segments: tuple[TemplateCommentSegment, ...] = ()
     kind: ClassVar[Literal["text"]] = "text"
 
 
@@ -119,6 +120,7 @@ class TemplateQuote:
     text: str
     label: str = ""
     tone: QuoteTone = "neutral"
+    segments: tuple[TemplateCommentSegment, ...] = ()
     kind: ClassVar[Literal["quote"]] = "quote"
 
 

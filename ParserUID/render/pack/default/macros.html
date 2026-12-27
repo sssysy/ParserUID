@@ -34,12 +34,16 @@
     {% endfor %}
 {%- endmacro %}
 
-{% macro render_comment_body(comment) -%}
-    {%- if comment.segments -%}
-        {%- for segment in comment.segments -%}
+{% macro render_rich_text(segments, fallback_text="") -%}
+    {%- if segments -%}
+        {%- for segment in segments -%}
             {%- if segment.kind == "text" -%}{{ segment.text }}{%- elif segment.uri -%}<img class="comment-emote comment-emote-{{ segment.size }}" src="{{ segment.uri }}" alt="{{ segment.text }}">{%- else -%}{{ segment.text }}{%- endif -%}
         {%- endfor -%}
-    {%- else -%}{{ comment.text }}{%- endif -%}
+    {%- else -%}{{ fallback_text }}{%- endif -%}
+{%- endmacro %}
+
+{% macro render_comment_body(comment) -%}
+    {{ render_rich_text(comment.segments, comment.text) }}
 {%- endmacro %}
 
 {% macro render_comment_images(images) -%}
@@ -130,13 +134,13 @@
     {% for block in blocks %}
         {% if block.kind == "text" %}
             {% if block.style == "heading1" %}
-                <div class="block-heading-1">{{ block.text }}</div>
+                <div class="block-heading-1">{{ render_rich_text(block.segments, block.text) }}</div>
             {% elif block.style == "heading2" %}
-                <div class="block-heading-2">{{ block.text }}</div>
+                <div class="block-heading-2">{{ render_rich_text(block.segments, block.text) }}</div>
             {% elif block.style == "heading3" %}
-                <div class="block-heading-3">{{ block.text }}</div>
+                <div class="block-heading-3">{{ render_rich_text(block.segments, block.text) }}</div>
             {% else %}
-                <div class="block-text">{{ block.text }}</div>
+                <div class="block-text">{{ render_rich_text(block.segments, block.text) }}</div>
             {% endif %}
         {% elif block.kind == "badges" %}
             <div class="badge-row">
@@ -170,7 +174,7 @@
                         <span>{{ block.label }}</span>
                     </div>
                 {% endif %}
-                <div class="quote-text">{{ block.text }}</div>
+                <div class="quote-text">{{ render_rich_text(block.segments, block.text) }}</div>
             </div>
         {% elif block.kind == "table" %}
             <div class="table-wrap">

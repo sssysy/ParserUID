@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 from urllib.parse import urlparse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from .game import (
     GameContent,
@@ -13,6 +13,13 @@ from .game import (
     build_game_content_from_info,
 )
 from ..base import BaseParser, handle
+from .emoji import (
+    XiaoheiheEmojiEntry,
+    build_emote_segments,
+    extract_emote_tokens,
+    load_xiaoheihe_emojis,
+)
+from .comment import comment_limit, decode_comments, extract_comment_texts
 from .content import PostBlock, PostContent, build_post_content
 from .request import XiaoheiheClient
 from ...core.models import Platform, ContentItem, TextContent
@@ -90,7 +97,7 @@ class XiaoheiheParser(BaseParser):
         if not link:
             raise ParseException("小黑盒帖子内容为空")
         content = build_post_content(link)
-        return await self._finish_post(content, link_id)
+        return await self._finish_post(content, link_id, raw_comments=result.get("comments"))
 
     @handle(
         "xiaoheihe.cn/app/topic/game",
@@ -117,7 +124,13 @@ class XiaoheiheParser(BaseParser):
         content = build_game_content_from_info(game, appid, game_type, intro, videos)
         return await self._finish_game(content, url)
 
-    async def _finish_post(self, content: PostContent, link_id: str) -> Sequence[ContentItem]:
+    async def _finish_post(
+        self,
+        content: PostContent,
+        link_id: str,
+        *,
+        raw_comments: object = None,
+    ) -> Sequence[ContentItem]:
         url = f"https://www.xiaoheihe.cn/app/bbs/link/{link_id}"
         contents: list[ContentItem] = []
         for kind, value, extra in content.segments:
@@ -155,7 +168,29 @@ class XiaoheiheParser(BaseParser):
             description=content.author_description,
             uid=content.author_uid,
         )
-        blocks = _build_post_card_blocks(content.blocks, limit=self.card_image_limit)
+        include_comments = self.config.get_bool("include_comments", True)
+        limit = comment_limit(self.config.get_int("comment_limit", 5)) if include_comments else 0
+        block_texts = [
+            block.value
+            for block in content.blocks
+            if block.kind in ("text", "heading1", "heading2", "heading3", "quote")
+        ]
+        comment_texts = extract_comment_texts(raw_comments, limit=limit)
+        tokens = extract_emote_tokens([*block_texts, *comment_texts])
+        emoji_map = await load_xiaoheihe_emojis(tokens, proxy=self.proxy)
+        emote_headers = {"referer": "https://www.xiaoheihe.cn/"}
+        blocks = _build_post_card_blocks(
+            content.blocks,
+            limit=self.card_image_limit,
+            emoji_map=emoji_map,
+            emote_headers=emote_headers,
+        )
+        comments = decode_comments(
+            raw_comments,
+            limit=limit,
+            emoji_map=emoji_map,
+            media_headers=emote_headers,
+        )
         card_text = (
             (content.body_text or content.description or "")
             if content.video_url
@@ -171,6 +206,7 @@ class XiaoheiheParser(BaseParser):
             extra_info=" · ".join(info) if info else None,
             metrics=tuple(content.metrics),
             blocks=blocks,
+            comments=comments,
         )
         return self.result(contents)
 
@@ -229,16 +265,34 @@ def _build_post_card_blocks(
     blocks: Sequence[PostBlock],
     *,
     limit: int,
+    emoji_map: Mapping[str, XiaoheiheEmojiEntry],
+    emote_headers: Mapping[str, str],
 ) -> tuple[CardBlock, ...]:
     result: list[CardBlock] = []
     images = 0
     for block in blocks:
         if block.kind == "text":
-            result.append(TextBlock(block.value))
+            result.append(
+                TextBlock(
+                    block.value,
+                    segments=build_emote_segments(block.value, emoji_map, headers=emote_headers),
+                )
+            )
         elif block.kind in ("heading1", "heading2", "heading3"):
-            result.append(TextBlock(block.value, style=block.kind))
+            result.append(
+                TextBlock(
+                    block.value,
+                    style=block.kind,
+                    segments=build_emote_segments(block.value, emoji_map, headers=emote_headers),
+                )
+            )
         elif block.kind == "quote":
-            result.append(QuoteBlock(text=block.value))
+            result.append(
+                QuoteBlock(
+                    text=block.value,
+                    segments=build_emote_segments(block.value, emoji_map, headers=emote_headers),
+                )
+            )
         elif block.kind == "code":
             result.append(CodeBlock(code=block.value))
         elif block.kind in ("image", "live"):

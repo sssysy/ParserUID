@@ -30,7 +30,9 @@ from .models import (
     Comment,
     CardAsset,
     CardBlock,
+    TextBlock,
     ImageBlock,
+    QuoteBlock,
     Renderable,
     PreviewCard,
     CommentReply,
@@ -435,9 +437,22 @@ async def _ensure_card_assets_with_sem(
         return ImageBlock(path=block_path, caption=block.caption) if block_path is not None else block
 
     async def fetch_block(block: CardBlock) -> CardBlock:
-        if not isinstance(block, ImageBlock):
-            return block
-        return await fetch_image_block(block)
+        if isinstance(block, ImageBlock):
+            return await fetch_image_block(block)
+        if isinstance(block, TextBlock) and block.segments:
+            return TextBlock(
+                text=block.text,
+                style=block.style,
+                segments=await fetch_segments(block.segments),
+            )
+        if isinstance(block, QuoteBlock) and block.segments:
+            return QuoteBlock(
+                text=block.text,
+                label=block.label,
+                tone=block.tone,
+                segments=await fetch_segments(block.segments),
+            )
+        return block
 
     async def fetch_segments(segments: tuple[CommentSegment, ...]) -> tuple[CommentSegment, ...]:
         if not segments:

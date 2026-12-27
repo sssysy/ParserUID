@@ -271,7 +271,13 @@ def _blocks(card: PreviewCard) -> tuple[TemplateBlock, ...]:
     for block in card.blocks:
         if isinstance(block, TextBlock):
             flush()
-            result.append(TemplateText(block.text, style=block.style))
+            result.append(
+                TemplateText(
+                    block.text,
+                    style=block.style,
+                    segments=_comment_segments(block.segments),
+                )
+            )
             continue
         if isinstance(block, KeyValueBlock):
             flush()
@@ -302,8 +308,15 @@ def _blocks(card: PreviewCard) -> tuple[TemplateBlock, ...]:
             continue
         if isinstance(block, QuoteBlock):
             flush()
-            if block.text or block.label:
-                result.append(TemplateQuote(text=block.text, label=block.label, tone=block.tone))
+            if block.text or block.label or block.segments:
+                result.append(
+                    TemplateQuote(
+                        text=block.text,
+                        label=block.label,
+                        tone=block.tone,
+                        segments=_comment_segments(block.segments),
+                    )
+                )
             continue
         if isinstance(block, TableBlock):
             flush()

@@ -8,6 +8,16 @@
       "label": "Cookie",
       "secret": true,
       "default": ""
+    },
+    "include_comments": {
+      "type": "bool",
+      "label": "卡片显示评论",
+      "default": true
+    },
+    "comment_limit": {
+      "type": "int",
+      "label": "评论数量",
+      "default": 5
     }
   }
 }
