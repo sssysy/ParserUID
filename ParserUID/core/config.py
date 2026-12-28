@@ -144,6 +144,11 @@ CONFIG_DEFAULT: dict[str, GSC] = {
         desc="开启后将在音乐解析结果增加语音发送",
         data=True,
     ),
+    "send_live_photo_as_video": GsBoolConfig(
+        title="实况图发送视频",
+        desc="默认关闭（发送静态图片）；开启后下载实况片段并合成为视频发送",
+        data=False,
+    ),
     "send_qq_music_card": GsBoolConfig(
         title="QQ 音乐卡片发送",
         desc="仅限 OneBotUID 适配器连接可用，开启后将在音乐解析结果增加卡片发送",

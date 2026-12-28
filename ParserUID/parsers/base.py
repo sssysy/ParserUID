@@ -618,8 +618,10 @@ class BaseParser:
         proxy: str | None = None,
         fallback_urls: Sequence[str] | None = None,
         loop: int = 3,
-    ) -> LivePhotoContent:
-        """构建实况合成内容，延迟加载时自动调用 ffmpeg 合成。"""
+    ) -> LivePhotoContent | ImageContent:
+        """构建实况内容：默认返回静态图片，开启配置后合成视频。"""
+        if not bool(parser_config.get_config("send_live_photo_as_video").data):
+            return self.create_image_contents([image_url], headers=headers, proxy=proxy)[0]
 
         async def _load_live() -> Path:
             video_path = await self.downloader.download_video(
