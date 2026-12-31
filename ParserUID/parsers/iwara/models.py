@@ -48,7 +48,7 @@ class IwaraTagRaw(Struct, frozen=True):
 
 class IwaraVideoRaw(Struct):
     id: str = ""
-    title: str = "未知标题"
+    title: str = ""
     body: str | None = None
     rating: str = "general"
     fileUrl: str | None = None
@@ -63,7 +63,7 @@ class IwaraVideoRaw(Struct):
 
 class IwaraImageRaw(Struct):
     id: str = ""
-    title: str = "未知标题"
+    title: str = ""
     body: str | None = None
     rating: str = "general"
     files: list[IwaraFileRaw] = []

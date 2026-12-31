@@ -215,7 +215,7 @@
                 </div>
             </div>
             {% if card.title %}<div class="repost-title">{{ card.title }}</div>{% endif %}
-            <div class="repost-copy">{{ card.text or card.title }}</div>
+            {% if card.text or card.title %}<div class="repost-copy">{{ card.text or card.title }}</div>{% endif %}
             {{ render_hero(card) }}
             {{ render_body(card.blocks, quote_note_icon_uri, quote_warning_icon_uri) }}
         </div>

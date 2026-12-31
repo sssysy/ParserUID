@@ -79,7 +79,7 @@ class CoolapkParser(BaseParser):
             avatar_url=normalize_media_url(feed.user_avatar) or None,
             avatar_headers=_MEDIA_HEADERS,
         )
-        title = feed.message_title.strip() or feed.title.strip() or "酷安动态"
+        title = feed.message_title.strip() or feed.title.strip()
         extra_info: list[str] = []
         summary = page.props.page_props.ai_summary
         if summary:

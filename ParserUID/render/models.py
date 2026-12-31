@@ -219,7 +219,7 @@ class ResolvedRenderProfile:
     """已完成默认值合并的完整渲染画布配置。"""
 
     layout_width: int = 620
-    output_width: int = 1000
+    output_width: int = 1240
     theme: RenderTheme = "light"
     background_rgb: RgbColor = (248, 250, 252)
     cutoff_dot_rgb: RgbColor = (148, 163, 184)
@@ -230,7 +230,7 @@ class ResolvedRenderProfile:
 
 COMMON_LIGHT_PROFILE: Final = ResolvedRenderProfile(
     layout_width=620,
-    output_width=1000,
+    output_width=1240,
     theme="light",
     background_rgb=(248, 250, 252),
     cutoff_dot_rgb=(148, 163, 184),
@@ -241,7 +241,7 @@ COMMON_LIGHT_PROFILE: Final = ResolvedRenderProfile(
 
 VIDEO_DARK_PROFILE: Final = ResolvedRenderProfile(
     layout_width=1000,
-    output_width=1000,
+    output_width=2000,
     theme="dark",
     background_rgb=(8, 9, 11),
     cutoff_dot_rgb=(226, 232, 240),

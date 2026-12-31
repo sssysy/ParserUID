@@ -381,7 +381,7 @@ class TelegramParser(BaseParser):
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
-            title="引用消息",
+            title="",
             text=reply.text,
             author=Author(name=reply.name),
             source_url=reply.url,

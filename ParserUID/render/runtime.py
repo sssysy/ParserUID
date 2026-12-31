@@ -67,7 +67,7 @@ from ..core.exceptions import DownloadException
 from ..media.downloader import download_image
 
 CARD_WIDTH: Final = 620
-CARD_OUTPUT_WIDTH: Final = 1000
+CARD_OUTPUT_WIDTH: Final = 1240
 VIDEO_WIDTH: Final = 1000
 PREVIEW_LIGHT_BACKGROUND: Final = (248, 250, 252)
 PREVIEW_DARK_BACKGROUND: Final = (8, 9, 11)

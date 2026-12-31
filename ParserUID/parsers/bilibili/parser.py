@@ -1753,7 +1753,7 @@ class BilibiliParser(BaseParser):
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
-            title=orig.title or "原动态",
+            title=orig.title or "",
             text="" if has_text_blocks else (orig.text or orig.title or ""),
             author=author,
             source_url=orig.url or None,
@@ -1801,7 +1801,7 @@ class BilibiliParser(BaseParser):
         has_text_blocks = any(not isinstance(block, ImageBlock) for block in blocks)
         await self.send_info(
             card_type="common",
-            title=dynamic.title or "哔哩哔哩动态",
+            title=dynamic.title or "",
             author=author,
             text="" if has_text_blocks else (dynamic.text or ""),
             cover_url=cover_url,
@@ -1992,7 +1992,7 @@ class BilibiliParser(BaseParser):
             )
         await self.send_info(
             card_type="common",
-            title=str(data.get("title") or "哔哩哔哩专栏"),
+            title=str(data.get("title") or ""),
             author=author,
             text=str(data.get("summary") or data.get("content") or ""),
             cover_url=next(iter(image_urls), None),

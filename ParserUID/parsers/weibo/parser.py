@@ -445,7 +445,7 @@ class WeiboParser(BaseParser):
         )
         if status.video is not None:
             await self.send_info(
-                title=status.video.title or "微博视频",
+                title=status.video.title,
                 card_type="video",
                 author=author,
                 cover_url=status.video.cover_url or None,
@@ -459,7 +459,7 @@ class WeiboParser(BaseParser):
             )
         else:
             await self.send_info(
-                title="微博动态",
+                title="",
                 card_type="common",
                 author=author,
                 cover_url=self._cover(status),
@@ -483,7 +483,7 @@ class WeiboParser(BaseParser):
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
-            title="转发微博",
+            title="",
             text=retweet_text,
             author=self._author(retweeted),
             timestamp=format_weibo_timestamp(retweeted.timestamp),
@@ -641,7 +641,7 @@ class WeiboParser(BaseParser):
         ts = parse_weibo_timestamp(data.get("real_date"))
         timestamp = format_weibo_timestamp(ts)
         await self.send_info(
-            title=str(data.get("title") or "") or "微博视频",
+            title=str(data.get("title") or ""),
             card_type="video",
             author=author,
             cover_url=cover or None,
@@ -704,7 +704,7 @@ class WeiboParser(BaseParser):
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
         if not data:
             raise ParseException("微博专栏内容为空")
-        title = str(data.get("title") or "") or "微博文章"
+        title = str(data.get("title") or "")
         html_content = str(data.get("content") or "")
         blocks, text = parse_article_blocks(html_content)
         contents = self._article_contents(blocks)

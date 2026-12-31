@@ -322,7 +322,7 @@ class ZhihuParser(BaseParser):
         )
         contents = _prepend_text(contents, prefix)
         await self.send_info(
-            title=article.title or "知乎文章",
+            title=article.title,
             card_type="common",
             author=author,
             text="" if blocks else _card_text(text, article.excerpt),
@@ -345,7 +345,7 @@ class ZhihuParser(BaseParser):
             ("评论", answer.reaction.statistics.comment_count),
             ("收藏", answer.reaction.statistics.favorites),
         )
-        title = answer.question.title or "知乎回答"
+        title = answer.question.title
         contents = self._contents(
             bodies,
             header_text=self._header(
@@ -413,7 +413,7 @@ class ZhihuParser(BaseParser):
             self._meta_header(title=question.title, kind="问题"),
         )
         await self.send_info(
-            title=question.title or "知乎问题",
+            title=question.title,
             card_type="common",
             author=author if first_answer is None else self._author(first_answer.author),
             text="" if blocks else _card_text(text, question.detail, question.excerpt, answer_text),
@@ -435,7 +435,7 @@ class ZhihuParser(BaseParser):
         author = self._author(author_data if isinstance(author_data, dict) else {})
         body_html = str(payload.get("content_html") or payload.get("contentHtml") or payload.get("content") or "")
         bodies, text = await self._content(body_html, url, "pin")
-        card_title = "知乎想法"
+        card_title = ""
         blocks = _card_blocks(bodies, limit=self.card_image_limit)
         contents = self._contents(
             bodies,

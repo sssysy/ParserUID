@@ -211,7 +211,7 @@ class TikTokParser(BaseParser):
         author_uid = item.author.unique_id or item.author.id
         return TikTokInfo(
             id=item.id,
-            title=image_post.title if image_post is not None else item.desc,
+            title=image_post.title if image_post is not None else "",
             description=item.desc,
             uploader=item.author.unique_id,
             uploader_id=item.author.id,
@@ -351,7 +351,7 @@ class TikTokParser(BaseParser):
         extra = await self._page_info(public_url)
         info = self._merge_info(payload, extra)
 
-        title = info.title or info.description or "TikTok"
+        title = info.title.strip()
         channel = info.channel or info.uploader
         thumbnail = info.thumbnail if trusted_media_url(info.thumbnail) else best_thumbnail(info.thumbnails)
         images = image_urls(info.images) or image_urls(info.thumbnails)

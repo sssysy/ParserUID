@@ -164,7 +164,7 @@ class Aweme(Struct):
     def display_text(self) -> str:
         if self.article_info and self.article_info.article_title:
             return self.article_info.article_title
-        return self.desc or self.preview_title
+        return self.preview_title
 
     @property
     def text(self) -> str | None:

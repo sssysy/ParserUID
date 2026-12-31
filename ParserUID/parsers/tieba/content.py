@@ -310,7 +310,7 @@ def decode_page(result: PbPageResIdl, *, comment_limit: int) -> ThreadInfo:
                 break
     return ThreadInfo(
         tid=int(thread.id or 0),
-        title=thread.title or "无标题",
+        title=thread.title or "",
         forum_name=result.data.forum.name,
         author=author,
         contents=contents,

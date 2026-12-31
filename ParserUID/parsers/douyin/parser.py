@@ -266,7 +266,7 @@ class DouYinParser(BaseParser):
         if cover_url:
             contents = self.create_image_contents([cover_url], headers=self._get_headers(), proxy=self.proxy)
         await self.send_info(
-            title=room.title or status_text,
+            title=room.title,
             card_type="common",
             author=author,
             cover_url=cover_url,
@@ -303,7 +303,7 @@ class DouYinParser(BaseParser):
         contents = self._build_contents(aweme, selected, duration_sec)
         if aweme.is_article:
             await self.send_info(
-                title=aweme.display_text or "抖音作品",
+                title=aweme.display_text,
                 card_type="common",
                 author=author,
                 cover_url=aweme.cover_url,
@@ -316,7 +316,7 @@ class DouYinParser(BaseParser):
             )
         elif aweme.images:
             await self.send_info(
-                title=aweme.display_text or "抖音作品",
+                title=aweme.display_text,
                 card_type="common",
                 author=author,
                 cover_url=aweme.cover_url,
@@ -329,7 +329,7 @@ class DouYinParser(BaseParser):
             )
         else:
             await self.send_info(
-                title=aweme.display_text or "抖音作品",
+                title=aweme.display_text,
                 card_type="video" if aweme.is_video else "common",
                 author=author,
                 cover_url=aweme.cover_url,

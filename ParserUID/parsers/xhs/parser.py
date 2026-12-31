@@ -359,7 +359,7 @@ class XhsParser(BaseParser):
             metrics=profile.metrics if profile else (),
         )
         display_url = build_note_url(note_id, token)
-        title = note.title.strip() or "小红书笔记"
+        title = note.title.strip()
         cover = note.cover_url or None
 
         if note.video is not None:

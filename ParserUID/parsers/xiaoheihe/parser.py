@@ -197,7 +197,7 @@ class XiaoheiheParser(BaseParser):
             else ("" if blocks else (content.body_text or content.description or ""))
         )
         await self.send_info(
-            title=content.title,
+            title=content.title or "",
             card_type="video" if content.video_url else "common",
             author=author,
             cover_url=cover,

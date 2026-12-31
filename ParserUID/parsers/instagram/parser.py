@@ -142,7 +142,7 @@ class InstagramParser(BaseParser):
         if post.is_video_post:
             video = next(item for item in post.medias if item.kind == "video")
             await self.send_info(
-                title=post.title or "Instagram 视频",
+                title=post.title,
                 card_type="video",
                 author=author,
                 cover_url=post.cover,
@@ -154,9 +154,8 @@ class InstagramParser(BaseParser):
                 metrics=metrics,
             )
             return
-        video_count = sum(item.kind == "video" for item in post.medias)
         await self.send_info(
-            title=post.title or ("Instagram 图文" if video_count == 0 else "Instagram 图文实况"),
+            title=post.title,
             card_type="common",
             author=author,
             cover_url=post.cover,

@@ -337,7 +337,7 @@ class NGAParser(BaseParser):
         )
 
         await self.send_info(
-            title=post.title or "NGA 帖子",
+            title=post.title or "",
             card_type="common",
             author=author,
             cover=cover_path,

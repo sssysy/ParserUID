@@ -6,7 +6,7 @@ import msgspec
 
 
 class VideoData(msgspec.Struct):
-    title: str = "YouTube 视频"
+    title: str = ""
     channel: str = ""
     uploader: str = ""
     channel_id: str = ""
@@ -29,9 +29,7 @@ def decode_video(data: dict[str, object]) -> VideoData:
     else:
         target_dict = data
 
-    title = str(target_dict.get("title") or "YouTube 视频")
-    if not title.strip():
-        title = "YouTube 视频"
+    title = str(target_dict.get("title") or "").strip()
     channel = str(target_dict.get("channel") or target_dict.get("uploader") or "")
     uploader = str(target_dict.get("uploader_id") or target_dict.get("uploader") or "")
     channel_id = str(target_dict.get("channel_id") or "")

@@ -186,7 +186,7 @@ def build_post(
     author = _clean_text(user.username if user else "") or _clean_text(user.full_name if user else "")
     author_id = _id_text(user.pk if user else None) or _id_text(user.id if user else None)
     text = _clean_text(product.caption.text if product.caption else "")
-    title = author or text or _clean_text(product.title)
+    title = _clean_text(product.title)
     cover = next(
         (item.cover for item in medias if item.kind == "video" and item.cover),
         None,

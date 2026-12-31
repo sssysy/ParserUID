@@ -431,7 +431,7 @@ class XParser(BaseParser):
             platform_name=self.platform.name,
             platform_display_name=self.platform.display_name,
             platform_logo_path=self.logo_path,
-            title="引用推文",
+            title=quoted.title,
             text="\n".join(desc_lines),
             author=self._author(quoted),
             source_url=quoted.source_url,
@@ -483,7 +483,7 @@ class XParser(BaseParser):
             card_text = "\n".join(desc_lines)
 
         card = self.build_card(
-            title=tweet.title or ("X 视频" if is_video else "X 动态"),
+            title=tweet.title,
             card_type="video" if is_video else "common",
             author=self._author(tweet),
             cover_url=cover,

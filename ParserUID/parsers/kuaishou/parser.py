@@ -79,7 +79,7 @@ class KuaiShouParser(BaseParser):
 
         card_type = "video" if video_urls else "common"
         await self.send_info(
-            title=photo.caption or "快手作品",
+            title="",
             card_type=card_type,
             author=author,
             cover_url=cover_url,

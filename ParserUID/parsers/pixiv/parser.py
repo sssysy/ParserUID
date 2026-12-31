@@ -272,7 +272,7 @@ class PixivParser(BaseParser):
         character_count = _to_int(body.get("characterCount"))
         extra_info = f"字数: {character_count}" if character_count > 0 else None
         await self.send_info(
-            title=title or "Pixiv 小说",
+            title=title,
             card_type="common",
             author=author,
             cover=cover,
@@ -370,7 +370,7 @@ class PixivParser(BaseParser):
             info_parts.append("动图元数据获取失败，已回退为静态图片")
         blocks = self._blocks(image_urls)
         await self.send_info(
-            title=title or "Pixiv 插画",
+            title=title,
             card_type="common",
             author=author,
             cover=cover,
@@ -422,7 +422,7 @@ class PixivParser(BaseParser):
                 f"{series_info}\n" if series_info else ""
             ) + f"漫画共 {page_count} 页，超过单次限制 {max_page}，仅发送封面。"
             await self.send_info(
-                title=title or "Pixiv 漫画",
+                title=title,
                 card_type="common",
                 author=author,
                 cover=cover,
@@ -438,7 +438,7 @@ class PixivParser(BaseParser):
             raise ParseException("Pixiv 未找到漫画图片")
         pdf = self._create_pdf_content(pid, image_urls)
         await self.send_info(
-            title=title or "Pixiv 漫画",
+            title=title,
             card_type="common",
             author=author,
             cover=cover,
