@@ -11,6 +11,8 @@ from collections.abc import Sequence
 
 import httpx
 import msgspec
+from curl_cffi.requests import AsyncSession
+from curl_cffi.requests.models import Response as CurlResponse
 from curl_cffi.requests.exceptions import RequestException
 
 from gsuid_core.logger import logger
@@ -28,6 +30,7 @@ from .models import (
     select_video,
     select_live_photo_stream,
 )
+from .session import XhsCookieStore
 from ...core.models import Platform, ContentItem
 from ...render.blocks import build_image_blocks
 from ...core.exceptions import ParseException
@@ -145,39 +148,55 @@ def decode_note_from_state(state: dict[str, object], note_id: str) -> XhsNote:
 
 class XhsParser(BaseParser):
     platform: ClassVar[Platform] = Platform(name="xhs", display_name="小红书")
+    _cookie_store: XhsCookieStore | None = None
+
+    def _get_cookie_store(self) -> XhsCookieStore:
+        if self._cookie_store is None:
+            self._cookie_store = XhsCookieStore()
+        return self._cookie_store
+
+    def _configured_cookie(self) -> str:
+        return self.get_config_value("cookie").strip() or self.get_config_value("cookies").strip()
+
+    async def _curl_get(
+        self,
+        url: str,
+        *,
+        allow_redirects: bool = True,
+        timeout: int = 30,
+    ) -> CurlResponse:
+        store = self._get_cookie_store()
+        config_cookie = self._configured_cookie()
+        if await store.ensure_loaded(config_cookie):
+            await self._close_curl_client()
+        raw_client = await self.get_curl_client("chrome")
+        if not isinstance(raw_client, AsyncSession):
+            raise RuntimeError("小红书解析器需要 curl_cffi AsyncSession")
+        await store.sync_to_session(raw_client)
+        response: CurlResponse | None = None
+        try:
+            response = await raw_client.get(
+                url,
+                headers=self.web_headers,
+                allow_redirects=allow_redirects,
+                timeout=timeout,
+            )
+            return response
+        finally:
+            if response is not None:
+                await store.capture_from_session(raw_client)
 
     @property
     def web_headers(self) -> dict[str, str]:
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/132.0.0.0 Safari/537.36"
-            ),
-            "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+        return {
             "Accept-Language": "zh-CN,zh;q=0.9",
-            "Referer": "https://www.xiaohongshu.com/",
-            "Origin": "https://www.xiaohongshu.com",
         }
-        cookie = self.get_config_value("cookie").strip() or self.get_config_value("cookies").strip()
-        if cookie:
-            headers["Cookie"] = cookie
-        return headers
 
     @property
     def media_headers(self) -> dict[str, str]:
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/132.0.0.0 Safari/537.36"
-            ),
+        return {
             "Referer": "https://www.xiaohongshu.com/",
         }
-        cookie = self.get_config_value("cookie").strip() or self.get_config_value("cookies").strip()
-        if cookie:
-            headers["Cookie"] = cookie
-        return headers
 
     @staticmethod
     def _matched_url(searched: re.Match[str]) -> str:
@@ -204,41 +223,29 @@ class XhsParser(BaseParser):
     async def _resolve_short_link(self, url: str) -> str:
         """多次追踪重定向解析小红书短链。"""
         current = url
-        client = await self.get_curl_client()
         for _ in range(4):
+            html = ""
             try:
-                response = await client.get(
+                response = await self._curl_get(
                     current,
-                    headers=self.web_headers,
                     allow_redirects=True,
                     timeout=30,
                 )
                 final_url = str(response.url)
+                if response.status_code < 400:
+                    html = response.text
             except (httpx.HTTPError, RequestException, TimeoutError, UnicodeError):
                 final_url = current
             if note_ref_from_url(final_url)[0]:
                 return final_url
-            next_url = await self._extract_redirect_from_page(final_url)
+            next_url = self._extract_redirect_from_html(html) if html else None
             if not next_url or next_url == current or not is_xhs_page_url(next_url):
                 return final_url
             current = next_url
         return current
 
-    async def _extract_redirect_from_page(self, url: str) -> str | None:
-        try:
-            client = await self.get_curl_client()
-            response = await client.get(
-                url,
-                headers=self.web_headers,
-                allow_redirects=True,
-                timeout=30,
-            )
-            if response.status_code >= 400:
-                return None
-            html = response.text
-        except (httpx.HTTPError, RequestException, TimeoutError, UnicodeError):
-            return None
-
+    @staticmethod
+    def _extract_redirect_from_html(html: str) -> str | None:
         candidates = (
             re.search(
                 r"""(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""",
@@ -313,14 +320,12 @@ class XhsParser(BaseParser):
         return list(dict.fromkeys(urls))
 
     async def _fetch_note(self, url: str, note_id: str) -> XhsNote:
-        client = await self.get_curl_client()
         retries = 2
         last_error: Exception | None = None
         for attempt in range(retries + 1):
             try:
-                response = await client.get(
+                response = await self._curl_get(
                     url,
-                    headers=self.web_headers,
                     allow_redirects=True,
                     timeout=30,
                 )
@@ -409,15 +414,12 @@ class XhsParser(BaseParser):
         return self.result(contents)
 
     async def _fetch_author_profile(self, user_id: str | None) -> XhsUserPageData | None:
-        cookie = self.get_config_value("cookie").strip() or self.get_config_value("cookies").strip()
-        if not user_id or not cookie:
+        if not user_id or not self._configured_cookie():
             return None
         url = f"https://www.xiaohongshu.com/user/profile/{user_id}"
         try:
-            client = await self.get_curl_client()
-            response = await client.get(
+            response = await self._curl_get(
                 url,
-                headers=self.web_headers,
                 allow_redirects=True,
                 timeout=30,
             )
