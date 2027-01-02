@@ -590,7 +590,8 @@ class BilibiliParser(BaseParser):
 
     @handle(
         "/video/",
-        r"bilibili\.com/video/(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))"
+        r"bilibili\.com/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?video/"
+        r"(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))"
         r"(?![0-9A-Za-z])/?(?:[?&]p=(?P<page>\d{1,3}))?",
     )
     async def _parse_video_link(self, searched: re.Match[str]):
@@ -651,8 +652,8 @@ class BilibiliParser(BaseParser):
         return await self._parse_favorite_by_id(int(searched.group("fav_id")))
 
     @handle(
-        "bilibili.com/bangumi/play",
-        r"bilibili\.com/bangumi/play/(?P<kind>ep|ss)(?P<id>\d+)",
+        "/bangumi/play/",
+        r"bilibili\.com/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?bangumi/play/(?P<kind>ep|ss)(?P<id>\d+)",
     )
     async def _parse_bangumi(self, searched: re.Match[str]):
         return await self._parse_bangumi_by_id(searched.group("kind"), int(searched.group("id")))
