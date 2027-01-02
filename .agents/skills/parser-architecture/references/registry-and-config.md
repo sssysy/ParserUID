@@ -12,7 +12,7 @@
 3. **三名一致校验**：目录名、`config.json.name`、`PARSER.platform.name` 必须完全一致；第三方解析器与内置同名时拒绝加载。
 4. **关键词唯一性校验**：收集 `PARSER.get_registered_specs()` 的 `(keyword, pattern)`，跨所有内置与第三方解析器检查关键词唯一；重复时拒绝冲突方并记录两个平台名。
 5. **只实例化已启用解析器**：读取/初始化 `data/ParserUID/parser_config/<name>.json`，仅对 `enabled=True` 的解析器实例化并注入校验后的 `logo.png` 路径（`set_logo_path`）与可选包内 `templates/` 路径（`set_templates_dir`）；注册失败只跳过该平台，不阻塞插件启动。
-6. 生成只读 `RegistrySnapshot`，匹配规则按关键词长度降序排列以优先命中更具体规则。
+6. 生成只读 `RegistrySnapshot`，匹配规则按关键词长度降序排列以优先命中更具体规则（`BaseParser._handlers` 内部同样按关键词长度降序排列，并维护 `_handler_kinds` 供短链二次分发过滤）。
 
 ## 2. 两层配置体系
 
@@ -21,7 +21,8 @@
 通过 GsCore `StringConfig` 管理，当前分组如下：
 
 - **解析设置**：`parse_replies`、`onebot_emoji_reaction`、`onebot_emoji_reaction_ids`、`send_trigger_feedback`、`trigger_feedback_text`、`task_timeout_seconds`、`max_file_size_mb`、`max_video_duration_minutes`、`max_audio_duration_minutes`、`debounce_seconds`、`proxy_url`。
-- **发送设置**：`send_render_preview`、`compress_large_render`、`send_parse_result`、`send_music_as_voice`、`send_qq_music_card`、`node_threshold`、`render_font_families`。
+- **发送设置**：`send_render_preview`、`reply_render_preview`（默认 `false`）、`compress_large_render`、`send_parse_result`、`send_music_as_voice`、`send_live_photo_as_video`（默认 `false`，关闭发静态图）、`send_qq_music_card`、`node_threshold`、`always_forward_types`（默认 `[]`，可选 `文字`/`图片`/`视频`/`音频`/`文件`）、`render_font_families`。
+- **音乐签名配置**：`music_sign_api_url`、`music_sign_params`（`GsRepeatGroupConfig`，自动从旧键 `music_sign_custom_params` 迁移）。
 - **缓存设置**：`cache_cleanup_strategies`（`按大小` / `按时间`）、`cache_retention_hours`、`cache_cleanup_max_size_mb`。
 
 `core/config.py` 仅保留全局 `StringConfig`、共享校验（`validate_proxy_url` / `proxy_url`）与 `max_file_size_bytes()`；其余各模块直接按需读取 `parser_config.get_config(...)`。

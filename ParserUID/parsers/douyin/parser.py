@@ -7,14 +7,13 @@ import json
 import asyncio
 from typing import ClassVar
 from urllib.parse import urlsplit
-from collections.abc import Sequence
 
 import httpx
 import msgspec
 
 from gsuid_core.logger import logger
 
-from ..base import BaseParser, handle
+from ..base import BaseParser, HandlerResult, handle
 from .models import (
     Room,
     Aweme,
@@ -24,7 +23,7 @@ from .models import (
     decode_comments,
 )
 from ...core.config import MAX_CARD_IMAGE_BLOCKS
-from ...core.models import Platform, ContentItem, MediaContent
+from ...core.models import Platform, MediaContent
 from ...render.blocks import build_image_blocks
 from ...render.models import Metric, Comment, ImageBlock
 from ...core.exceptions import ParseException, sanitize_error_text
@@ -33,7 +32,6 @@ from ...core.text_utils import format_num
 
 class DouYinParser(BaseParser):
     platform: ClassVar[Platform] = Platform(name="douyin", display_name="抖音")
-    SHORT_LINK_KEYWORDS: ClassVar[frozenset[str]] = frozenset({"v.douyin", "jx.douyin"})
     TTWID_REGISTER_URL: ClassVar[str] = "https://ttwid.bytedance.com/ttwid/union/register/"
     DETAIL_URL: ClassVar[str] = "https://www.douyin.com/aweme/v1/web/aweme/detail/"
     COMMENT_URL: ClassVar[str] = "https://www.douyin.com/aweme/v1/web/comment/list/"
@@ -166,18 +164,15 @@ class DouYinParser(BaseParser):
             return "; ".join(item for item in (cookie, f"ttwid={self._ttwid}") if item)
         return cookie
 
-    @handle("v.douyin", r"v\.douyin\.com/[a-zA-Z0-9_\-]+")
-    @handle("jx.douyin", r"jx\.douyin\.com/[a-zA-Z0-9_\-]+")
-    async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    @handle("v.douyin", r"v\.douyin\.com/[a-zA-Z0-9_\-]+", kind="redirect")
+    @handle("jx.douyin", r"jx\.douyin\.com/[a-zA-Z0-9_\-]+", kind="redirect")
+    async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         url = f"https://{searched.group(0)}"
         final_url = await self.get_final_url(url)
-        for keyword, (pattern, handler) in self._handlers.items():
-            if keyword in self.SHORT_LINK_KEYWORDS:
-                continue
-            if keyword in final_url:
-                matched = pattern.search(final_url)
-                if matched is not None:
-                    return await handler(matched)
+        hit = self.match_handler(final_url)
+        if hit is not None:
+            _keyword, matched, handler = hit
+            return await handler(matched)
         if self._is_user_profile_url(final_url):
             safe_url = sanitize_error_text(final_url)
             logger.info(f"[Parser·抖音] 忽略用户个人主页链接 | url={safe_url}")

@@ -15,7 +15,7 @@ import msgspec
 
 from gsuid_core.logger import logger
 
-from ..base import BaseParser, handle
+from ..base import BaseParser, HandlerResult, handle
 from .models import (
     WeiboStatus,
     decode_status,
@@ -233,7 +233,7 @@ class WeiboParser(BaseParser):
         return await self.parse_video(fid)
 
     @handle(
-        "m.weibo.cn",
+        "weibo.cn",
         r"(?:m\.)?weibo\.cn/(?:status|detail|\d+)/(?P<wid>[0-9A-Za-z]+)",
     )
     @handle(
@@ -247,21 +247,15 @@ class WeiboParser(BaseParser):
     @handle(
         "mapp.api.weibo",
         r"mapp\.api\.weibo\.cn/fx/[0-9A-Za-z]+\.html",
+        kind="redirect",
     )
-    async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
+    async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         source = self._matched_url(searched)
         final_url = await self.get_final_url(source, headers=self.media_headers)
         candidates = [final_url]
         query = parse_qs(urlparse(final_url).query)
         candidates.extend(unquote(value) for value in query.get("url", []))
-        for candidate in candidates:
-            for pattern in (
-                r"weibo\.cn/(?:status|detail|\d+)/(?P<wid>[0-9A-Za-z]+)",
-                r"weibo\.com/(?P<uid>\d+)/(?P<wid>[0-9A-Za-z]+)",
-            ):
-                if match := re.search(pattern, candidate):
-                    return await self.parse_status(match.group("wid"))
-        raise ParseException("微博短链接未指向可解析的微博")
+        return await self.dispatch_urls(candidates, not_found_error="微博短链接未指向可解析的微博")
 
     @handle(
         "weibo.com/ttarticle",

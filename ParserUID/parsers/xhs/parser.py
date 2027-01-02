@@ -208,8 +208,8 @@ class XhsParser(BaseParser):
             value = f"https://{value}"
         return value
 
-    @handle("xhslink.com", r"xhslink\.com/[A-Za-z0-9._?%&+=/#@-]+")
-    @handle("xhslink.cn", r"xhslink\.cn/[A-Za-z0-9._?%&+=/#@-]+")
+    @handle("xhslink.com", r"xhslink\.com/[A-Za-z0-9._?%&+=/#@-]+", kind="redirect")
+    @handle("xhslink.cn", r"xhslink\.cn/[A-Za-z0-9._?%&+=/#@-]+", kind="redirect")
     async def _parse_short_link(self, searched: re.Match[str]) -> Sequence[ContentItem]:
         url = self._matched_url(searched)
         final_url = await self._resolve_short_link(url)

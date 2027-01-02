@@ -495,13 +495,27 @@ def _mentions_example(ctx: _ScanCtx) -> bool:
 
 ## `@handle` 规则
 
-- 第一个参数是低成本预筛选关键词。
-- 第二个参数是正则表达式，匹配明确 host/path。
+- 签名：`@handle(keyword, pattern, *, kind="url")`。
+  - `kind="url"`（默认）：普通链接规则，同时参与入口匹配与重定向后的二次匹配。
+  - `kind="redirect"`：短链跳转入口（如 `b23.tv`、`v.douyin`、`163cn.tv`），仅在入口匹配，二次匹配自动排除以防死循环。
+  - `kind="text"`：纯文本或裸 ID 规则（如裸 `BV`/`AV`），仅在入口匹配，避免在重定向 URL 参数上误触发。
+- 第一个参数是低成本预筛选关键词；第二个参数是正则表达式，匹配明确 host/path。
+- `BaseParser._handlers` 与 `RegistrySnapshot.match()` 均按关键词长度降序排列（最长优先）。
 - 优先使用命名分组，通过 `searched.group("...")` 读取。
-- 不使用 `.*` 或宽泛 `https?://` 规则。
+- 不使用 `.*` 或宽泛 `https?://` 规则；同一平台内若 AI 工具或总结模块也需解析 URL/ID，应共享同一份正则常量，避免漂移。
 - 同一平台有多种明确链接形式时，可注册多个处理函数。
-- 关键词在所有内置和第三方解析器中唯一。
-- 重复关键词必须拒绝注册，不得静默覆盖。
+- 关键词在所有内置和第三方解析器中唯一；重复关键词必须拒绝注册，不得静默覆盖。
+
+## 短链重定向与二次分发
+
+统一复用 `BaseParser` 提供的分发能力，禁止在解析器内手写 `for keyword, (pattern, handler) in self._handlers.items()` 循环或维护 `SHORT_LINK_KEYWORDS` 黑名单：
+
+- `self.match_handler(text, *, include_redirect=False, include_text=False)`：按关键词长度降序匹配当前解析器处理器，默认仅匹配 `kind="url"`。
+- `await self.dispatch_urls(urls, *, include_redirect=False, include_text=False, not_found_error=None)`：按序在候选 URL 列表中执行首个命中的处理器（适用于如微博需同时检查 `final_url` 与 `?url=` 参数的场景）。
+- `await self.parse_with_redirect(url, *, headers=None, scan_chain=False, not_found_error=None)`：
+  - `scan_chain=False`（默认）：只追踪并匹配最终 URL（如网易云、QQ 音乐、酷狗）。
+  - `scan_chain=True`：按 `reversed(chain)` 逆序扫描完整重定向链（如 B 站需在跳入活动页前先命中 `/video/`）。
+- 若需在未命中时做平台特有兜底（如抖音忽略个人主页），先 `final_url = await self.get_final_url(url)`，再调用 `self.match_handler(final_url)`。
 
 ## 处理方法
 
@@ -525,7 +539,7 @@ def _mentions_example(ctx: _ScanCtx) -> bool:
 - `create_author(name=..., avatar_url=..., ...)`
 - `create_image_contents(urls=...)`
 - `create_video_content(url_or_path=...)`
-- `create_live_photo_content(video_url=..., image_url=...)`
+- `create_live_photo_content(video_url=..., image_url=...)`（受全局 `send_live_photo_as_video` 控制：默认 `False` 返回静态图片，开启后下载并合成为视频）
 - `create_dynamic_contents(urls=...)`
 - `create_audio_content(...)`
 - `create_file_content(...)`

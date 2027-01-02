@@ -44,7 +44,8 @@ description: >
 
 **必须遵守**：
 - 继承 `BaseParser` 并声明 `platform: ClassVar[Platform]`；`__init__` 调用 `super().__init__(...)`，导入期与构造期**禁止**发起网络请求或启动长任务。
-- 仅通过 `@handle(keyword, pattern)` 注册自动解析入口；关键词全局唯一，正则匹配明确 host/path，不用宽泛规则抢占其他平台。
+- 仅通过 `@handle(keyword, pattern, *, kind="url")` 注册自动解析入口（`kind`: `"url"` 默认、`"redirect"` 短链跳转入口、`"text"` 纯文本/裸 ID）；关键词全局唯一，正则匹配明确 host/path，不用宽泛规则抢占其他平台。
+- 短链重定向统一复用基类 `match_handler()`、`dispatch_urls()` 或 `parse_with_redirect(..., scan_chain=..., not_found_error=...)`，禁止手写遍历 `self._handlers` 或维护 `SHORT_LINK_KEYWORDS`。
 - 网络与下载复用基类注入能力：常规 HTTP 用 `await self.get_client()`，TLS 指纹反爬用 `await self.get_curl_client()`，媒体下载用 `self.downloader`，音视频/实况合成用 `media/ffmpeg.py`，多图转 PDF 用 `media/pdf.py`，正文图文块构造用 `render/blocks.py`。
 - 凭据分工：手动填写的 Cookie/Token 字段定义在 `config.json`（标记 `secret: true`），经 `self.config.get_str("cookie")` / `self.get_config_value("cookie")` 读取；扫码登录/OAuth 续期产出的结构化凭证文件以原子替换写到 `data/ParserUID/cookies/`。
 - 推荐通过 `self.build_card(...)` 与 `self.plan(card=..., items=...)` / `self.card_only(card)` 返回声明式 `DeliveryPlan`（旧式 `send_info()` + `result()` 仍兼容）；媒体保持惰性加载，解析阶段不提前调用 `path()` 强制下载最终媒体。音乐类平台使用 `self.build_music_entries(audio, music_card=..., lyric=...)`。

@@ -32,8 +32,8 @@ SONG_PATTERN = (
 class NeteaseParser(BaseParser):
     platform: ClassVar[Platform] = Platform(name="netease", display_name="网易云音乐")
 
-    @handle("163cn.tv", r"https?://[^\s]*163cn\.tv/[A-Za-z0-9]+")
-    @handle("163.lu", r"https?://[^\s]*163\.lu/[A-Za-z0-9]+")
+    @handle("163cn.tv", r"https?://[^\s]*163cn\.tv/[A-Za-z0-9]+", kind="redirect")
+    @handle("163.lu", r"https?://[^\s]*163\.lu/[A-Za-z0-9]+", kind="redirect")
     async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         return await self.parse_with_redirect(searched.group(0), headers=MEDIA_HEADERS)
 

@@ -34,10 +34,12 @@ class QQMusicParser(BaseParser):
     @handle(
         "c6.y.qq.com",
         r"https?://c6\.y\.qq\.com/base/fcgi-bin/u\?[^\s]*__=[A-Za-z0-9]+",
+        kind="redirect",
     )
     @handle(
         "c.y.qq.com",
         r"https?://c\.y\.qq\.com/base/fcgi-bin/u\?[^\s]*__=[A-Za-z0-9]+",
+        kind="redirect",
     )
     async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         return await self.parse_with_redirect(searched.group(0), headers=_MEDIA_HEADERS)

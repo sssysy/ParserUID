@@ -45,6 +45,7 @@ class KugouParser(BaseParser):
         r"(?P<share_code>[A-Za-z0-9]+)"
         r"|(?P<before_hash>[^\s]* hash=(?P<hash>[0-9A-Fa-f]{32}))"
         r")",
+        kind="redirect",
     )
     async def _parse_short_link(self, searched: re.Match[str]) -> HandlerResult:
         song_hash = searched.groupdict().get("hash")

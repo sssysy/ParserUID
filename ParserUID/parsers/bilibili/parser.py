@@ -57,6 +57,10 @@ from .models import (
 )
 from .comment import comment_limit, decode_comments as decode_card_comments
 from .summary import (
+    LOCALE_PREFIX,
+    VIDEO_ID_PATTERN,
+    BARE_AVID_PATTERN,
+    BARE_BVID_PATTERN,
     format_seconds,
     build_summary_result,
     extract_bare_video_id,
@@ -571,28 +575,22 @@ class BilibiliParser(BaseParser):
         )
         raise ParseException(error) from last_error
 
-    @handle("b23.tv", r"b23\.tv/[0-9A-Za-z._?%&+\-=/#]+")
-    @handle("bili2233", r"bili2233\.cn/[0-9A-Za-z._?%&+\-=/#]+")
+    @handle("b23.tv", r"b23\.tv/[0-9A-Za-z._?%&+\-=/#]+", kind="redirect")
+    @handle("bili2233", r"bili2233\.cn/[0-9A-Za-z._?%&+\-=/#]+", kind="redirect")
     async def _parse_short_link(self, searched: re.Match[str]):
         url = normalize_url(searched.group(0))
         if not url.startswith("http"):
             url = f"https://{url}"
-        chain = await self.get_redirect_chain(url, headers=self._request_headers(url))
-        for page_url in reversed(chain):
-            for keyword, (pattern, handler) in self._handlers.items():
-                if keyword not in page_url:
-                    continue
-                if keyword.startswith("/") or keyword.lower().startswith("bv"):
-                    matched = pattern.search(page_url)
-                    if matched is not None:
-                        return await handler(matched)
-        raise ParseException("短链跳转后未匹配到哔哩哔哩内容")
+        return await self.parse_with_redirect(
+            url,
+            headers=self._request_headers(url),
+            scan_chain=True,
+            not_found_error="短链跳转后未匹配到哔哩哔哩内容",
+        )
 
     @handle(
         "/video/",
-        r"bilibili\.com/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?video/"
-        r"(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))"
-        r"(?![0-9A-Za-z])/?(?:[?&]p=(?P<page>\d{1,3}))?",
+        rf"bilibili\.com/{LOCALE_PREFIX}video/{VIDEO_ID_PATTERN}/?(?:[?&]p=(?P<page>\d{{1,3}}))?",
     )
     async def _parse_video_link(self, searched: re.Match[str]):
         avid_digits = searched.group("avid_digits")
@@ -604,24 +602,19 @@ class BilibiliParser(BaseParser):
         page = int(searched.groupdict().get("page") or 1)
         return await self._parse_video(bvid=bvid, page=page)
 
-    _BARE_BVID_PATTERN: ClassVar[str] = (
-        r"(?<![0-9A-Za-z/_?=&.-])(?P<bvid>[bB][vV]1[1-9A-HJ-NP-Za-km-z]{9})(?![0-9A-Za-z])"
-    )
-    _BARE_AVID_PATTERN: ClassVar[str] = r"(?<![0-9A-Za-z/_?=&.-])[aA][vV](?P<avid_digits>[1-9]\d{0,14})(?![0-9A-Za-z])"
-
-    @handle("BV", _BARE_BVID_PATTERN)
-    @handle("bv", _BARE_BVID_PATTERN)
-    @handle("Bv", _BARE_BVID_PATTERN)
-    @handle("bV", _BARE_BVID_PATTERN)
+    @handle("BV", BARE_BVID_PATTERN, kind="text")
+    @handle("bv", BARE_BVID_PATTERN, kind="text")
+    @handle("Bv", BARE_BVID_PATTERN, kind="text")
+    @handle("bV", BARE_BVID_PATTERN, kind="text")
     async def _parse_bare_bvid(self, searched: re.Match[str]) -> list[ContentItem]:
         raw_bvid = searched.group("bvid")
         bvid = f"BV{raw_bvid[2:]}"
         return await self._parse_video(bvid=bvid, page=1)
 
-    @handle("AV", _BARE_AVID_PATTERN)
-    @handle("av", _BARE_AVID_PATTERN)
-    @handle("Av", _BARE_AVID_PATTERN)
-    @handle("aV", _BARE_AVID_PATTERN)
+    @handle("AV", BARE_AVID_PATTERN, kind="text")
+    @handle("av", BARE_AVID_PATTERN, kind="text")
+    @handle("Av", BARE_AVID_PATTERN, kind="text")
+    @handle("aV", BARE_AVID_PATTERN, kind="text")
     async def _parse_bare_avid(self, searched: re.Match[str]) -> list[ContentItem]:
         avid = int(searched.group("avid_digits"))
         return await self._parse_video(bvid=av2bv(avid), avid=avid, page=1)
@@ -643,7 +636,7 @@ class BilibiliParser(BaseParser):
         except ParseException:
             return await self._parse_article_by_id(read_id)
 
-    @handle("live.bili", r"live\.bilibili\.com/(?P<room_id>\d+)")
+    @handle("live.bili", r"live\.bilibili\.com/(?:(?:blanc|h5)/)?(?P<room_id>\d+)")
     async def _parse_live(self, searched: re.Match[str]):
         return await self._parse_live_by_id(int(searched.group("room_id")))
 
@@ -653,7 +646,7 @@ class BilibiliParser(BaseParser):
 
     @handle(
         "/bangumi/play/",
-        r"bilibili\.com/(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?bangumi/play/(?P<kind>ep|ss)(?P<id>\d+)",
+        rf"bilibili\.com/{LOCALE_PREFIX}bangumi/play/(?P<kind>ep|ss)(?P<id>\d+)",
     )
     async def _parse_bangumi(self, searched: re.Match[str]):
         return await self._parse_bangumi_by_id(searched.group("kind"), int(searched.group("id")))

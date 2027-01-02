@@ -7,7 +7,8 @@
 - [ ] 内置解析器位于 `ParserUID/parsers/<name>/`，第三方位于 `data/ParserUID/addons/parsers/<name>/`；目录名、`config.json.name`、`PARSER.platform.name` 三者一致。
 - [ ] `__init__.py` 导出 `PARSER`（未新建字面 `init.py`），导入期与 `__init__` 不发起网络请求或启动长任务。
 - [ ] 未通过修改 `parsers/__init__.py`、`core/registry.py`、`core/runtime.py` 或全局 `core/config.py` 接入平台。
-- [ ] `@handle(keyword, pattern)` 的关键词全局唯一，正则匹配明确 host/path，不抢占其他平台。
+- [ ] `@handle(keyword, pattern, *, kind=...)` 的关键词全局唯一，短链规则标 `kind="redirect"`、纯文本/裸 ID 规则标 `kind="text"`，正则匹配明确 host/path，不抢占其他平台。
+- [ ] 短链重定向复用基类 `match_handler()` / `dispatch_urls()` / `parse_with_redirect()`，未手写遍历 `self._handlers` 或维护 `SHORT_LINK_KEYWORDS`；包内工具与解析器共享同一份正则常量。
 - [ ] `config.json` 合法、不自写 `default_enabled` / `enabled` / `fields.use_proxy`（由插件自动注入），敏感字段标记 `secret: true`。
 
 ## 解析、卡片与媒体

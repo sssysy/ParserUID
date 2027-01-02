@@ -29,7 +29,7 @@
 
 - 解析器通过 `BaseParser.parse_plan()` 产出无副作用的 `DeliveryPlan(stages, summary, proxy)`（旧式 `send_info()` + `result()` 由 `parse_plan()` 自动收集并翻译为等价 `DeliveryPlan`）。
 - 每个 `DeliveryStage` 可声明阶段门控 `required_config_flag`（`"send_render_preview"` / `"send_parse_result"`），阶段之间严格串行执行，保持“先秒发预览卡、再惰性下载大媒体”的体验。
-- `delivery/capabilities.resolve_capabilities()` 统一汇总当前会话与配置为 `AdapterCapabilities`（`supports_node`、`supports_onebot_ark`、`send_music_as_voice`、`send_render_preview`、`send_parse_result`、`send_qq_music_card`、`forward_threshold`、`max_file_size_bytes`、音视频时长上限与 `skin_pack`）。
+- `delivery/capabilities.resolve_capabilities()` 统一汇总当前会话与配置为 `AdapterCapabilities`（`supports_node`、`supports_onebot_ark`、`send_music_as_voice`、`send_render_preview`、`send_parse_result`、`send_qq_music_card`、`forward_threshold`、`max_file_size_bytes`、音视频时长上限、`skin_pack`、`reply_render_preview` 与 `always_forward_types`）。
 
 ### 3.2 投递项类型、合并策略与降级
 
@@ -40,7 +40,7 @@
   - `AlternativeGroup`：声明式回退链，按序尝试候选（默认 `stop_on_success=True` 首个成功即止），成功后登记 `group_id` 与 `group_id:tag`。
 - **合并策略（`merge_policy`）与单段发送**：
   - 所有普通出站解析结果均遵守**单条消息仅容纳单个消息段（单一类型）**契约，不再把多种媒体/文本混打包进同一条普通消息；
-  - `"never"` 强制逐条独立发送（如预览卡、原生音乐卡片）；`"always"` 在 `capabilities.supports_node` 为 `True` 时强制走 `MessageSegment.node(...)`，否则逐条发送原消息段；`"auto"` 队列按展开后的最终消息条数判定，达到 `forward_threshold`（默认 `3`，为 `0` 时关闭）且 `capabilities.supports_node` 为 `True` 时使用 `MessageSegment.node(segments)`（每条消息独立成节点），未达阈值或 `capabilities.supports_node` 为 `False` 时均逐条发送单个消息段。
+  - `"never"` 强制逐条独立发送（如预览卡、原生音乐卡片；开启 `reply_render_preview` 且非合并转发时，首张预览卡引用原消息，后续依次引用上一张）；`"always"` 在 `capabilities.supports_node` 为 `True` 时强制走 `MessageSegment.node(...)`，否则逐条发送原消息段；`"auto"` 队列在满足「展开后最终消息条数达到 `forward_threshold`（默认 `3`，为 `0` 时关闭）」或「命中 `always_forward_types`（默认 `[]`）」且 `capabilities.supports_node` 为 `True` 时使用 `MessageSegment.node(segments)`（每条消息独立成节点），否则均逐条发送单个消息段。
   - GsCore 的 `Bot.send()` 不返回适配器成功回执，**严禁**靠空返回值探测是否支持 `node`。
   - `build_text_fallback()` 用于预览卡片渲染失败时的纯文字摘要回退（`DeliveryPlan.summary` 缺省时由 `derive_plan_summary()` 从首个预览卡派生）。
 - **`delivery/sender.py` 兼容门面**：保留 `send_description`、`send_preview_card`、`send_parse_result`、`send_result_for_event` 与 `build_text_fallback` 签名，底层统一委托 `delivery/pipeline.execute_delivery_plan()`。

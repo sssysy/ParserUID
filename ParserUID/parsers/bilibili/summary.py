@@ -15,11 +15,14 @@ from .models import (
 )
 from ...core.exceptions import sanitize_error_text
 
-_VIDEO_PATH_RE = re.compile(
-    r"/video/(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))(?![0-9A-Za-z])",
-)
-_BARE_BVID_RE = re.compile(r"(?<![0-9A-Za-z])(?P<bvid>BV[0-9A-Za-z]{8,15})(?![0-9A-Za-z])")
-_BARE_AVID_RE = re.compile(r"(?<![0-9A-Za-z])[aA][vV](?P<avid_digits>\d+)(?![0-9A-Za-z])")
+LOCALE_PREFIX = r"(?:[a-z]{2}(?:-[a-zA-Z]{2,4})?/)?"
+VIDEO_ID_PATTERN = r"(?:(?P<avid>[aA][vV](?P<avid_digits>\d+))|(?P<bvid>[0-9A-Za-z]{8,15}))(?![0-9A-Za-z])"
+BARE_BVID_PATTERN = r"(?<![0-9A-Za-z/_?=&.-])(?P<bvid>[bB][vV]1[1-9A-HJ-NP-Za-km-z]{9})(?![0-9A-Za-z])"
+BARE_AVID_PATTERN = r"(?<![0-9A-Za-z/_?=&.-])[aA][vV](?P<avid_digits>[1-9]\d{0,14})(?![0-9A-Za-z])"
+
+_VIDEO_PATH_RE = re.compile(rf"/video/{VIDEO_ID_PATTERN}")
+_BARE_BVID_RE = re.compile(BARE_BVID_PATTERN)
+_BARE_AVID_RE = re.compile(BARE_AVID_PATTERN)
 _HTTP_URL_RE = re.compile(
     r"(?:https?://)?(?:[A-Za-z0-9-]+\.)*(?:bilibili\.com|b23\.tv|bili2233\.cn)/[^\s<>\"'`]+",
 )
@@ -101,7 +104,8 @@ def extract_bare_video_id(text: str) -> tuple[str, int] | None:
     """从纯文本提取裸 BV 号或 AV 号。"""
     bvid_match = _BARE_BVID_RE.search(text)
     if bvid_match is not None:
-        return bvid_match.group("bvid"), 1
+        raw_bvid = bvid_match.group("bvid")
+        return f"BV{raw_bvid[2:]}", 1
     avid_match = _BARE_AVID_RE.search(text)
     if avid_match is not None:
         return av2bv(int(avid_match.group("avid_digits"))), 1

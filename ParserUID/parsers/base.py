@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import inspect
 from types import FunctionType
-from typing import ClassVar, TypeAlias
+from typing import Literal, ClassVar, TypeAlias
 from pathlib import Path
 from contextvars import ContextVar
 from collections.abc import Mapping, Callable, Sequence, Awaitable, Coroutine
@@ -60,6 +60,7 @@ from ..media.downloader import Downloader, download_image
 from ..integrations.ai_models import AiToolSpec
 
 DescriptionSink = Callable[[PreviewCard], Awaitable[None]]
+HandlerKind: TypeAlias = Literal["url", "redirect", "text"]
 HandlerResult: TypeAlias = DeliveryPlan | Sequence[ContentItem]
 HandlerFunc = Callable[[re.Match[str]], Coroutine[object, object, HandlerResult]]
 AvatarLoader = Callable[[str], Awaitable[Path]]
@@ -72,8 +73,13 @@ _COLLECTING_PLAN: ContextVar[bool] = ContextVar("parser_uid_collecting_plan", de
 _HANDLER_SPECS_ATTR = "_parser_handler_specs"
 
 
-def handle(keyword: str, pattern: str) -> Callable[[HandlerFunc], HandlerFunc]:
-    """为解析器处理方法注册关键词与正则表达式。"""
+def handle(
+    keyword: str,
+    pattern: str,
+    *,
+    kind: HandlerKind = "url",
+) -> Callable[[HandlerFunc], HandlerFunc]:
+    """为解析器处理方法注册关键词、正则表达式与匹配类别。"""
     compiled = re.compile(pattern)
 
     def decorator(func: HandlerFunc) -> HandlerFunc:
@@ -82,7 +88,7 @@ def handle(keyword: str, pattern: str) -> Callable[[HandlerFunc], HandlerFunc]:
             specs = []
             setattr(func, _HANDLER_SPECS_ATTR, specs)
         if isinstance(specs, list):
-            specs.append((keyword, compiled))
+            specs.append((keyword, compiled, kind))
         return func
 
     return decorator
@@ -111,6 +117,7 @@ class BaseParser:
         self._curl_client_proxy: str | None = None
         self._curl_client_impersonate: str | None = None
         self._handlers: dict[str, tuple[re.Pattern[str], HandlerFunc]] = {}
+        self._handler_kinds: dict[str, HandlerKind] = {}
         self._logo_path: Path | None = None
         self._templates_dir: Path | None = None
         self._templates_dir_initialized = False
@@ -168,6 +175,8 @@ class BaseParser:
 
     def _collect_handlers(self) -> None:
         seen_names: set[str] = set()
+        collected: list[tuple[str, re.Pattern[str], HandlerFunc, HandlerKind]] = []
+        seen_keywords: dict[str, int] = {}
         for parser_type in type(self).__mro__:
             for attr_name, attr in vars(parser_type).items():
                 if attr_name in seen_names or attr_name.startswith("_BaseParser__"):
@@ -180,10 +189,24 @@ class BaseParser:
                     continue
                 handler = attr.__get__(self, type(self))
                 for item in specs:
-                    if isinstance(item, tuple) and len(item) == 2:
-                        keyword, pattern = item
-                        if isinstance(keyword, str) and isinstance(pattern, re.Pattern):
-                            self._handlers[keyword] = (pattern, handler)
+                    if not isinstance(item, tuple) or len(item) not in {2, 3}:
+                        continue
+                    keyword, pattern = item[0], item[1]
+                    raw_kind = item[2] if len(item) == 3 else "url"
+                    if not (isinstance(keyword, str) and isinstance(pattern, re.Pattern)):
+                        continue
+                    kind: HandlerKind = raw_kind if raw_kind in {"url", "redirect", "text"} else "url"
+                    entry = (keyword, pattern, handler, kind)
+                    existing_index = seen_keywords.get(keyword)
+                    if existing_index is not None:
+                        collected[existing_index] = entry
+                    else:
+                        seen_keywords[keyword] = len(collected)
+                        collected.append(entry)
+        collected.sort(key=lambda item: len(item[0]), reverse=True)
+        for keyword, pattern, handler, kind in collected:
+            self._handlers[keyword] = (pattern, handler)
+            self._handler_kinds[keyword] = kind
 
     @classmethod
     def get_registered_specs(cls) -> list[tuple[str, re.Pattern[str]]]:
@@ -197,8 +220,8 @@ class BaseParser:
             if not isinstance(specs, list):
                 continue
             for item in specs:
-                if isinstance(item, tuple) and len(item) == 2:
-                    keyword, pattern = item
+                if isinstance(item, tuple) and len(item) in {2, 3}:
+                    keyword, pattern = item[0], item[1]
                     if isinstance(keyword, str) and isinstance(pattern, re.Pattern):
                         results.append((keyword, pattern))
         return results
@@ -289,20 +312,69 @@ class BaseParser:
             chain.append(final_url)
         return chain
 
+    def match_handler(
+        self,
+        text: str,
+        *,
+        include_redirect: bool = False,
+        include_text: bool = False,
+    ) -> tuple[str, re.Match[str], HandlerFunc] | None:
+        """按关键词长度降序匹配处理器；默认仅匹配普通 URL 规则。"""
+        for keyword, (pattern, handler) in self._handlers.items():
+            kind = self._handler_kinds[keyword]
+            if kind == "redirect" and not include_redirect:
+                continue
+            if kind == "text" and not include_text:
+                continue
+            if keyword in text:
+                matched = pattern.search(text)
+                if matched is not None:
+                    return keyword, matched, handler
+        return None
+
+    async def dispatch_urls(
+        self,
+        urls: Sequence[str],
+        *,
+        include_redirect: bool = False,
+        include_text: bool = False,
+        not_found_error: str | None = None,
+    ) -> HandlerResult:
+        """按顺序在候选 URL 中匹配并执行首个命中的处理器。"""
+        for candidate in urls:
+            hit = self.match_handler(
+                candidate,
+                include_redirect=include_redirect,
+                include_text=include_text,
+            )
+            if hit is not None:
+                _keyword, matched, handler = hit
+                return await handler(matched)
+        if not_found_error is not None:
+            raise ParseException(not_found_error)
+        fallback = urls[0] if urls else ""
+        raise ParseException(f"重定向后的 URL 未能匹配任何已知规则：{fallback}")
+
     async def parse_with_redirect(
         self,
         url: str,
         *,
         headers: dict[str, str] | None = None,
+        scan_chain: bool = False,
+        not_found_error: str | None = None,
     ) -> HandlerResult:
-        """自动先追踪重定向再匹配解析。"""
-        final_url = await self.get_final_url(url, headers=headers)
-        for keyword, (pattern, handler) in self._handlers.items():
-            if keyword in final_url:
-                matched = pattern.search(final_url)
-                if matched is not None:
-                    return await handler(matched)
-        raise ParseException(f"重定向后的 URL 未能匹配任何已知规则：{final_url}")
+        """追踪重定向并匹配当前解析器的普通 URL 规则。"""
+        if scan_chain:
+            chain = await self.get_redirect_chain(url, headers=headers)
+            candidates: Sequence[str] = tuple(reversed(chain))
+        else:
+            candidates = (await self.get_final_url(url, headers=headers),)
+        return await self.dispatch_urls(
+            candidates,
+            include_redirect=False,
+            include_text=False,
+            not_found_error=not_found_error,
+        )
 
     async def download_image(self, url: str) -> Path:
         """复用插件统一缓存下载图片。"""
